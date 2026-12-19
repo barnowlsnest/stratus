@@ -56,6 +56,13 @@ it anywhere else.
   never a valid record ID and is used as a "not set" sentinel in requests.
 - **Dedup key** — a non-zero, client-generated `uint64`. A key seen again within the dedup window
   (`dedup_window`, default `1m`) causes the record to be dropped and counted as a duplicate.
+  Each record is stored with its key and write time, and on startup the keys of the records
+  written within `dedup_window` are loaded again, so a retry across a restart is still a
+  duplicate. Limits: keys of records removed by `Delete` are not remembered after a restart, and
+  a clock that moved back between writes can make startup miss keys near the window's edge.
+  The first start on a WAL written by an older version writes a `stratus.format` file in
+  `wal_dir`. Records already in the WAL are read as before but have no stored key. A WAL written
+  by this version can't be read correctly by an older one.
 - **Stream range** — the inclusive `[start, end]` window of IDs that can be read: from the WAL's
   first ID to the last ID the cache has received. `Delete` moves `start` forward; `Add` moves `end`
   forward.
@@ -299,7 +306,7 @@ Settings come from flags or environment variables of the same name (uppercased).
 | `port`                 | `8000`      | listen port                                                                                                                |
 | `wal_dir`              | —           | WAL segment directory (required)                                                                                           |
 | `log_level`            | `info`      | log level                                                                                                                  |
-| `dedup_window`         | `1m`        | how long a dedup key is remembered                                                                                         |
+| `dedup_window`         | `1m`        | how long a dedup key is remembered, including across a restart                                                             |
 | `cache_size`           | `4096`      | LRU capacity in records                                                                                                    |
 | `subscriber_buffer`    | `1024`      | records the WAL follower can queue for the cache, and the newest records tails read without the LRU lock                   |
 | `wal_batch_size`       | `16`        | WAL records per fsync batch                                                                                                |

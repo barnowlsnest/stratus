@@ -3,7 +3,9 @@ package storage
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"sync"
+	"time"
 
 	"github.com/barnowlsnest/go-logslib/v2/pkg/sharedlog"
 	"github.com/barnowlsnest/go-wallib/pkg/wal"
@@ -25,9 +27,13 @@ type (
 
 	Storage struct {
 		maxReadBatchSize uint64
-		wal              *wal.WAL
-		dup              *dedup.Deduplicator
-		subsWG           sync.WaitGroup
+		// legacyLast is the last ID written before records had a header; see
+		// format.go.
+		legacyLast uint64
+		wal        *wal.WAL
+		dup        *dedup.Deduplicator
+		dir        string
+		subsWG     sync.WaitGroup
 	}
 
 	BatchWriteResult struct {
@@ -64,13 +70,24 @@ func WithDeduplicator(d *dedup.Deduplicator) Option {
 	}
 }
 
+// WithDir sets the WAL's directory, where the storage keeps its format file.
+func WithDir(dir string) Option {
+	return func(s *Storage) {
+		s.dir = dir
+	}
+}
+
 func WithMaxReadBatchSize(size uint64) Option {
 	return func(s *Storage) {
 		s.maxReadBatchSize = size
 	}
 }
 
-func New(opts ...Option) (*Storage, error) {
+// New builds the storage, reads the format file in the WAL directory (writing
+// it the first time) and puts back the dedup keys of the records written within
+// the dedup window, so a retry across a restart is still a duplicate. Reading
+// them stops with ctx's error once ctx is done.
+func New(ctx context.Context, opts ...Option) (*Storage, error) {
 	s := new(Storage)
 	for _, opt := range opts {
 		opt(s)
@@ -81,6 +98,16 @@ func New(opts ...Option) (*Storage, error) {
 	}
 
 	s.applyDefaults()
+
+	legacyLast, err := loadLegacyLast(s.dir, s.wal.LastLSN())
+	if err != nil {
+		return nil, err
+	}
+	s.legacyLast = legacyLast
+
+	if err := s.restoreKeys(ctx); err != nil {
+		return nil, err
+	}
 
 	return s, nil
 }
@@ -159,7 +186,7 @@ func (s *Storage) Write(ctx context.Context, records []*Record) (*BatchWriteResu
 		}
 
 		hook.keys[i] = record.DedupKey
-		hook.payloads[i] = record.Bytes
+		hook.payloads[i] = encodeRecord(record.DedupKey, record.Bytes)
 	}
 
 	ids, err := s.wal.AppendBatchWithHook(ctx, hook.payloads, hook)
@@ -175,13 +202,15 @@ func (s *Storage) Write(ctx context.Context, records []*Record) (*BatchWriteResu
 	}, nil
 }
 
-// Prepare remembers the keys of the batch on the WAL writer goroutine and
-// skips the duplicates. Since the writer handles one request at a time, two
-// writes with the same key cannot both pass.
+// Prepare remembers the keys of the batch on the WAL writer goroutine, skips
+// the duplicates and sets the write time of the kept records. Since the writer
+// handles one request at a time, two writes with the same key cannot both pass,
+// and write times follow record IDs unless the clock moves back.
 func (h *dedupHook) Prepare() []bool {
 	h.keep = make([]bool, len(h.keys))
 	h.dup.TryAll(h.keys, h.keep)
 
+	now := time.Now()
 	for i, keep := range h.keep {
 		if !keep {
 			h.duplicates++
@@ -189,7 +218,8 @@ func (h *dedupHook) Prepare() []bool {
 			continue
 		}
 
-		h.writtenBytes += uint64(len(h.payloads[i]))
+		stampWrittenAt(h.payloads[i], now)
+		h.writtenBytes += uint64(len(h.payloads[i])) - headerSize
 	}
 
 	return h.keep
@@ -201,7 +231,7 @@ func (h *dedupHook) Commit() {}
 // Abort forgets the keys Prepare remembered, so a retry of the failed write is
 // not dropped as a duplicate. It also runs when the error wraps wal.ErrBroken
 // and records may be in the log: the WAL then refuses appends until reopened,
-// and the in-memory key set is empty after a restart anyway.
+// and the restart that reopens it restores the keys of those records.
 func (h *dedupHook) Abort() {
 	kept := make([]uint64, 0, len(h.keys))
 	for i, keep := range h.keep {
@@ -239,6 +269,21 @@ func (s *Storage) ReadEach(ctx context.Context, fromID, toID uint64, fn func(*Re
 		return err
 	}
 
+	return s.scan(ctx, fromID, toID, func(lsn uint64, payload []byte) error {
+		r, _, err := s.decode(lsn, payload)
+		if err != nil {
+			return err
+		}
+
+		r.Bytes = bytes.Clone(r.Bytes)
+
+		return fn(r)
+	})
+}
+
+// scan passes the stored bytes of every record in [fromID, toID] to fn in ID
+// order. payload is only valid until fn returns.
+func (s *Storage) scan(ctx context.Context, fromID, toID uint64, fn func(lsn uint64, payload []byte) error) error {
 	reader, err := s.wal.NewReader(fromID)
 	if err != nil {
 		return err
@@ -261,12 +306,89 @@ func (s *Storage) ReadEach(ctx context.Context, fromID, toID uint64, fn func(*Re
 			break
 		}
 
-		if err := fn(&Record{ID: entry.LSN, Bytes: bytes.Clone(entry.Payload)}); err != nil {
+		if err := fn(entry.LSN, entry.Payload); err != nil {
 			return err
 		}
 	}
 
 	return nil
+}
+
+// decode turns stored bytes into a record whose Bytes share payload's memory,
+// and its write time. A record written before the header existed is the bare
+// payload, with no key or write time.
+func (s *Storage) decode(lsn uint64, payload []byte) (r *Record, writtenAt time.Time, err error) {
+	if lsn <= s.legacyLast {
+		return &Record{ID: lsn, Bytes: payload}, time.Time{}, nil
+	}
+
+	key, writtenAt, body, err := decodeRecord(payload)
+	if err != nil {
+		return nil, time.Time{}, fmt.Errorf("%w: id %d", err, lsn)
+	}
+
+	return &Record{ID: lsn, DedupKey: key, Bytes: body}, writtenAt, nil
+}
+
+// restoreKeys puts back into the deduplicator the keys of the records written
+// within its ttl. Write times follow record IDs, so it finds the first such
+// record with a binary search and reads from there to the end. If the clock
+// moved back between writes, records near that boundary can be missed.
+func (s *Storage) restoreKeys(ctx context.Context) error {
+	ttl := s.dup.TTL()
+	first, last := s.Range()
+	from := max(first, s.legacyLast+1)
+	if ttl <= 0 || last == 0 || from > last {
+		return nil
+	}
+
+	cutoff := time.Now().Add(-ttl)
+
+	// Find the first ID in [from, last+1) written at or after cutoff; last+1
+	// means none was.
+	lo, hi := from, last+1
+	for lo < hi {
+		mid := lo + (hi-lo)/2
+
+		writtenAt, err := s.writtenAt(ctx, mid)
+		if err != nil {
+			return err
+		}
+
+		if writtenAt.Before(cutoff) {
+			lo = mid + 1
+		} else {
+			hi = mid
+		}
+	}
+
+	if lo > last {
+		return nil
+	}
+
+	return s.scan(ctx, lo, last, func(lsn uint64, payload []byte) error {
+		r, writtenAt, err := s.decode(lsn, payload)
+		if err != nil {
+			return err
+		}
+
+		s.dup.Restore(r.DedupKey, writtenAt)
+
+		return nil
+	})
+}
+
+// writtenAt reads the write time of the record at lsn.
+func (s *Storage) writtenAt(ctx context.Context, lsn uint64) (time.Time, error) {
+	var writtenAt time.Time
+	err := s.scan(ctx, lsn, lsn, func(id uint64, payload []byte) error {
+		var err error
+		_, writtenAt, err = s.decode(id, payload)
+
+		return err
+	})
+
+	return writtenAt, err
 }
 
 func (s *Storage) Del(ctx context.Context, upToID uint64) error {
@@ -307,7 +429,14 @@ func (s *Storage) Subscribe(ctx context.Context, fromID uint64, buffer int) (rec
 		// Records already hands out a fresh copy of each payload, and ranging
 		// over it directly avoids RecordsChan's extra goroutine and channel hop.
 		for lsn, payload := range f.Records(ctx) {
-			recordsCh <- &Record{ID: lsn, Bytes: payload}
+			r, _, err := s.decode(lsn, payload)
+			if err != nil {
+				sharedlog.Error(err)
+
+				break
+			}
+
+			recordsCh <- r
 		}
 
 		if errClose := f.Close(); errClose != nil {
@@ -347,6 +476,8 @@ func (s *Storage) validate() error {
 	case s.wal == nil:
 		return ErrNilOption
 	case s.dup == nil:
+		return ErrNilOption
+	case s.dir == "":
 		return ErrNilOption
 	default:
 		return nil

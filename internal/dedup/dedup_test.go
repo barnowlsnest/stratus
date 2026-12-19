@@ -182,3 +182,57 @@ func addedKeys(d *Deduplicator) []uint64 {
 
 	return keys
 }
+
+// Restore remembers a key for what is left of its ttl after writtenAt: a key
+// past its ttl is accepted, and one written in the future keeps the full ttl.
+func (s *DedupSuite) TestRestore() {
+	const ttl = time.Minute
+
+	now := time.Now()
+	tests := []struct {
+		expected  error
+		name      string
+		ttl       time.Duration
+		writtenAt time.Time
+	}{
+		{name: "inside ttl", ttl: ttl, writtenAt: now.Add(-ttl / 2), expected: ErrDuplicate},
+		{name: "past ttl", ttl: ttl, writtenAt: now.Add(-2 * ttl), expected: nil},
+		{name: "in the future", ttl: ttl, writtenAt: now.Add(time.Hour), expected: ErrDuplicate},
+		{name: "dedup off", ttl: 0, writtenAt: now, expected: nil},
+	}
+
+	for _, tc := range tests {
+		s.Run(tc.name, func() {
+			d := New(tc.ttl)
+			d.Restore(1, tc.writtenAt)
+
+			actual := d.Try(1)
+			if tc.expected == nil {
+				s.Require().NoError(actual)
+
+				return
+			}
+
+			s.Require().ErrorIs(actual, tc.expected)
+		})
+	}
+}
+
+// Restored keys stay in expiry order even when restored out of it, a key
+// restored twice keeps the later expiry, and each expires when its ttl is up.
+func (s *DedupSuite) TestRestoreKeepsOrder() {
+	const ttl = 200 * time.Millisecond
+
+	now := time.Now()
+	d := New(ttl)
+	d.Restore(1, now.Add(-ttl/4))
+	d.Restore(2, now.Add(-ttl/2))
+	d.Restore(3, now.Add(-ttl/2))
+	d.Restore(3, now)
+	s.Equal([]uint64{2, 1, 3}, addedKeys(d))
+
+	<-time.After(ttl/2 + 20*time.Millisecond)
+	actual := make([]bool, 3)
+	d.TryAll([]uint64{1, 2, 3}, actual)
+	s.Equal([]bool{false, true, false}, actual)
+}

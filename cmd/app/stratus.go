@@ -69,7 +69,7 @@ func run() error {
 
 	defer func() { _ = w.Close() }()
 
-	walStorage, err := newStorage(w, dedup.New(appCfg.DedupWindow), appCfg.MaxBatchReadSize)
+	walStorage, err := newStorage(sysCtx, w, appCfg.WALDir, dedup.New(appCfg.DedupWindow), appCfg.MaxBatchReadSize)
 	if err != nil {
 		return err
 	}
@@ -211,11 +211,15 @@ func newWAL(appCfg *config.Config, appLogger *logger.Logger) (*wal.WAL, error) {
 }
 
 // newStorage builds the storage; a maxReadBatch of zero or less keeps the
-// storage's default.
-func newStorage(w *wal.WAL, d *dedup.Deduplicator, maxReadBatch int) (*storage.Storage, error) {
-	return storage.New(
+// storage's default. ctx is the signal context, so a shutdown signal stops the
+// dedup key reload at startup.
+func newStorage(
+	ctx context.Context, w *wal.WAL, walDir string, d *dedup.Deduplicator, maxReadBatch int,
+) (*storage.Storage, error) {
+	return storage.New(ctx,
 		storage.WithDeduplicator(d),
 		storage.WithWAL(w),
+		storage.WithDir(walDir),
 		storage.WithMaxReadBatchSize(uint64(max(maxReadBatch, 0))),
 	)
 }

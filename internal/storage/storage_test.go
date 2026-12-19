@@ -27,12 +27,14 @@ func TestStorageSuite(t *testing.T) {
 func (s *StorageSuite) newStorage(count int, opts ...storage.Option) *storage.Storage {
 	s.T().Helper()
 
-	w, _, err := wal.Open(s.T().TempDir())
+	dir := s.T().TempDir()
+	w, _, err := wal.Open(dir)
 	s.Require().NoError(err)
 	s.T().Cleanup(func() { _ = w.Close() })
 
-	st, err := storage.New(append([]storage.Option{
+	st, err := storage.New(context.Background(), append([]storage.Option{
 		storage.WithWAL(w),
+		storage.WithDir(dir),
 		storage.WithDeduplicator(dedup.New(0)),
 	}, opts...)...)
 	s.Require().NoError(err)
@@ -168,11 +170,12 @@ func (s *StorageSuite) TestReadStillCapped() {
 func (s *StorageSuite) newDedupStorage() *storage.Storage {
 	s.T().Helper()
 
-	w, _, err := wal.Open(s.T().TempDir(), wal.WithMaxRecordSize(1024))
+	dir := s.T().TempDir()
+	w, _, err := wal.Open(dir, wal.WithMaxRecordSize(1024))
 	s.Require().NoError(err)
 	s.T().Cleanup(func() { _ = w.Close() })
 
-	st, err := storage.New(storage.WithWAL(w), storage.WithDeduplicator(dedup.New(time.Minute)))
+	st, err := storage.New(context.Background(), storage.WithWAL(w), storage.WithDir(dir), storage.WithDeduplicator(dedup.New(time.Minute)))
 	s.Require().NoError(err)
 
 	return st

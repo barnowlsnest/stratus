@@ -1,6 +1,8 @@
 package dedup
 
 import (
+	"slices"
+	"sort"
 	"sync"
 	"time"
 )
@@ -85,6 +87,62 @@ func (d *Deduplicator) TryAll(keys []uint64, keep []bool) {
 		d.added = append(d.added, addedKey{expiresAt: now + d.ttl, key: key})
 		keep[i] = true
 	}
+}
+
+// TTL is how long a key is remembered; zero or less means dedup is off.
+func (d *Deduplicator) TTL() time.Duration {
+	return d.ttl
+}
+
+// Restore remembers key as if it was first tried at writtenAt, for what is left
+// of its ttl, to rebuild the keys of records written before a restart. A key
+// whose ttl has passed is skipped, and a writtenAt later than now counts as now,
+// so a clock that moved back keeps the key for the full ttl. A key remembered
+// already keeps the later of its two expiries. With dedup off it does nothing.
+func (d *Deduplicator) Restore(key uint64, writtenAt time.Time) {
+	if d.ttl <= 0 {
+		return
+	}
+
+	// writtenAt carries no monotonic reading, so this is wall-clock time.
+	age := max(time.Since(writtenAt), 0)
+	if age >= d.ttl {
+		return
+	}
+
+	d.mux.Lock()
+	defer d.mux.Unlock()
+
+	now := time.Since(d.start)
+	d.expire(now)
+
+	expiresAt := now + d.ttl - age
+	if _, exists := d.keys[key]; exists {
+		i := d.indexOf(key)
+		if d.added[i].expiresAt >= expiresAt {
+			return
+		}
+
+		d.added = slices.Delete(d.added, i, i+1)
+	}
+
+	// Keep added ordered by expiry: restored keys usually expire last, so
+	// this is an append, but a clock that moved back can place one earlier.
+	at := sort.Search(len(d.added), func(i int) bool { return d.added[i].expiresAt > expiresAt })
+	d.keys[key] = struct{}{}
+	d.added = slices.Insert(d.added, at, addedKey{expiresAt: expiresAt, key: key})
+}
+
+// indexOf returns the position of key in added, searching from the end. The
+// key must be remembered. Callers must hold d.mux.
+func (d *Deduplicator) indexOf(key uint64) int {
+	for i := len(d.added) - 1; i >= 0; i-- {
+		if d.added[i].key == key {
+			return i
+		}
+	}
+
+	return -1
 }
 
 // Forget removes keys so they are accepted again, for a write that failed after
