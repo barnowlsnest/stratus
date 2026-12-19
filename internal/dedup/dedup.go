@@ -104,19 +104,21 @@ func (d *Deduplicator) Restore(key uint64, writtenAt time.Time) {
 		return
 	}
 
-	// writtenAt carries no monotonic reading, so this is wall-clock time.
-	age := max(time.Since(writtenAt), 0)
-	if age >= d.ttl {
-		return
-	}
-
 	d.mux.Lock()
 	defer d.mux.Unlock()
 
 	now := time.Since(d.start)
 	d.expire(now)
 
-	expiresAt := now + d.ttl - age
+	// writtenAt carries no monotonic reading, so Sub compares wall-clock
+	// times against the fixed start: equal write times give equal expiries,
+	// and write times in order append, instead of each expiry moving with
+	// the moment it is computed and landing mid-list.
+	expiresAt := min(writtenAt.Sub(d.start), now) + d.ttl
+	if expiresAt <= now {
+		return
+	}
+
 	if _, exists := d.keys[key]; exists {
 		i := d.indexOf(key)
 		if d.added[i].expiresAt >= expiresAt {

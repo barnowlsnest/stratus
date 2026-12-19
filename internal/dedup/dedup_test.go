@@ -236,3 +236,34 @@ func (s *DedupSuite) TestRestoreKeepsOrder() {
 	d.TryAll([]uint64{1, 2, 3}, actual)
 	s.Equal([]bool{false, true, false}, actual)
 }
+
+// Keys restored with one write time, as every record of one write has, get
+// one expiry and stay in the order they were restored, so each restore
+// appends instead of inserting mid-list.
+func (s *DedupSuite) TestRestoreSameTimeAppends() {
+	const count = 10_000
+
+	tests := []struct {
+		name      string
+		writtenAt time.Time
+	}{
+		{name: "in the past", writtenAt: time.Now().Add(-time.Second)},
+		{name: "after start", writtenAt: time.Now().Add(time.Millisecond)},
+	}
+
+	for _, tc := range tests {
+		s.Run(tc.name, func() {
+			d := New(time.Minute)
+			expected := make([]uint64, 0, count)
+			for key := uint64(1); key <= count; key++ {
+				d.Restore(key, tc.writtenAt)
+				expected = append(expected, key)
+			}
+
+			s.Equal(expected, addedKeys(d))
+			for _, entry := range d.added {
+				s.Require().Equal(d.added[0].expiresAt, entry.expiresAt)
+			}
+		})
+	}
+}
