@@ -56,8 +56,18 @@ func (d *Deduplicator) Try(key uint64) error {
 
 // TryAll is Try for a batch under one lock. It sets keep[i] for every key it
 // remembers and clears it for a key already remembered, including one seen
-// earlier in keys. keep must be as long as keys.
+// earlier in keys. keep must be as long as keys. With a ttl of zero or less
+// dedup is off: every key is kept and none is remembered, as Try expires each
+// key by the next call.
 func (d *Deduplicator) TryAll(keys []uint64, keep []bool) {
+	if d.ttl <= 0 {
+		for i := range keep {
+			keep[i] = true
+		}
+
+		return
+	}
+
 	d.mux.Lock()
 	defer d.mux.Unlock()
 
@@ -100,16 +110,27 @@ func (d *Deduplicator) Forget(keys []uint64) {
 		forget[key] = struct{}{}
 	}
 
-	remaining := len(forget)
+	// Find the earliest entry to drop, then compact the suffix after it in one
+	// pass: removing entries one by one would copy the suffix once per key.
+	first := len(d.added)
+	for remaining := len(forget); first > 0 && remaining > 0; {
+		first--
+		if _, ok := forget[d.added[first].key]; ok {
+			remaining--
+		}
+	}
 
-	for i := len(d.added) - 1; i >= 0 && remaining > 0; i-- {
-		if _, ok := forget[d.added[i].key]; !ok {
+	kept := first
+	for _, entry := range d.added[first:] {
+		if _, ok := forget[entry.key]; ok {
 			continue
 		}
 
-		d.added = append(d.added[:i], d.added[i+1:]...)
-		remaining--
+		d.added[kept] = entry
+		kept++
 	}
+
+	d.added = d.added[:kept]
 }
 
 // expire forgets every key whose ttl has passed. Expiring here instead of with

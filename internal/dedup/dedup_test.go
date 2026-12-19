@@ -130,3 +130,55 @@ func (s *DedupSuite) TestForgetThenRetryKeepsNewExpiry() {
 	actual := d.Try(1)
 	s.Require().ErrorIs(actual, ErrDuplicate)
 }
+
+// With a ttl of zero or less dedup is off: TryAll keeps every key, also one
+// repeated in the batch, as Try does.
+func (s *DedupSuite) TestTryAllDisabled() {
+	tests := []struct {
+		name     string
+		ttl      time.Duration
+		keys     []uint64
+		expected []bool
+	}{
+		{name: "zero ttl", ttl: 0, keys: []uint64{1, 1, 2}, expected: []bool{true, true, true}},
+		{name: "negative ttl", ttl: -time.Second, keys: []uint64{1, 1}, expected: []bool{true, true}},
+	}
+
+	for _, tc := range tests {
+		s.Run(tc.name, func() {
+			d := New(tc.ttl)
+			actual := make([]bool, len(tc.keys))
+			d.TryAll(tc.keys, actual)
+			s.Equal(tc.expected, actual)
+
+			again := make([]bool, len(tc.keys))
+			d.TryAll(tc.keys, again)
+			s.Equal(tc.expected, again)
+		})
+	}
+}
+
+// Forget drops entries spread through added and keeps the rest in expiry order,
+// so the remaining keys still expire.
+func (s *DedupSuite) TestForgetKeepsOrder() {
+	const ttl = 100 * time.Millisecond
+
+	d := New(ttl)
+	d.TryAll([]uint64{1, 2, 3, 4, 5}, make([]bool, 5))
+	d.Forget([]uint64{2, 4})
+	s.Equal([]uint64{1, 3, 5}, addedKeys(d))
+
+	<-time.After(ttl + 20*time.Millisecond)
+	actual := make([]bool, 3)
+	d.TryAll([]uint64{1, 3, 5}, actual)
+	s.Equal([]bool{true, true, true}, actual)
+}
+
+func addedKeys(d *Deduplicator) []uint64 {
+	keys := make([]uint64, 0, len(d.added))
+	for _, entry := range d.added {
+		keys = append(keys, entry.key)
+	}
+
+	return keys
+}
