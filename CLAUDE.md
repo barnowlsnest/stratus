@@ -78,6 +78,9 @@ Boundary rules, so they stay in one place:
 - Errors are sentinel values per package (`storage.ErrOutOfBounds`, `stream.ErrAllSkipped`, …) and
   are mapped to gRPC codes exactly once, in `server.toStatus`.
 - The `Server` depends on a local `Stream` interface, not on `*stream.Stream`.
+- Dedup keys are remembered only through the `wal.AppendHook` that `Storage.Write` passes to
+  `AppendBatchWithHook`: checked on the WAL writer goroutine after the whole batch is validated, and
+  forgotten on `Abort`, so a failed or cancelled `Add` can be retried with the same keys.
 - `Delete` = `wal.TruncateContext` + `wal.CutOffsetContext`, so removal is exact and the record at
   `end_id` stays as the new first record; `Stream.Del` then evicts the deleted IDs from the LRU.
 - `ReadOffset` stops when `nextID >= start + max_records - 1`, so a `max_records` of 1 sends nothing

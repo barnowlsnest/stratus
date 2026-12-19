@@ -1,9 +1,12 @@
 package storage_test
 
 import (
+	"bytes"
 	"context"
 	"fmt"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/barnowlsnest/go-wallib/pkg/wal"
 	"github.com/stretchr/testify/suite"
@@ -158,4 +161,138 @@ func (s *StorageSuite) TestReadStillCapped() {
 
 	_, err := st.Read(context.Background(), 1, 100)
 	s.Require().ErrorIs(err, storage.ErrTooLongRangeToRead)
+}
+
+// newDedupStorage opens an empty storage whose dedup keys last a minute and
+// whose WAL rejects records over 1 KiB.
+func (s *StorageSuite) newDedupStorage() *storage.Storage {
+	s.T().Helper()
+
+	w, _, err := wal.Open(s.T().TempDir(), wal.WithMaxRecordSize(1024))
+	s.Require().NoError(err)
+	s.T().Cleanup(func() { _ = w.Close() })
+
+	st, err := storage.New(storage.WithWAL(w), storage.WithDeduplicator(dedup.New(time.Minute)))
+	s.Require().NoError(err)
+
+	return st
+}
+
+// A failed Write leaves no dedup keys behind, so a retry with the same keys is written.
+func (s *StorageSuite) TestWriteRetryAfterFailure() {
+	canceled, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	tests := []struct {
+		ctx         context.Context
+		expectedErr error
+		name        string
+		records     []*storage.Record
+	}{
+		{
+			name:        "invalid second record",
+			ctx:         context.Background(),
+			records:     []*storage.Record{{DedupKey: 1, Bytes: []byte("a")}, {DedupKey: 2}},
+			expectedErr: storage.ErrEmptyRecord,
+		},
+		{
+			name:        "canceled context",
+			ctx:         canceled,
+			records:     []*storage.Record{{DedupKey: 1, Bytes: []byte("a")}, {DedupKey: 2, Bytes: []byte("b")}},
+			expectedErr: context.Canceled,
+		},
+		{
+			name:        "append error",
+			ctx:         context.Background(),
+			records:     []*storage.Record{{DedupKey: 1, Bytes: []byte("a")}, {DedupKey: 2, Bytes: bytes.Repeat([]byte("b"), 2048)}},
+			expectedErr: wal.ErrRecordTooLarge,
+		},
+	}
+
+	for _, tc := range tests {
+		s.Run(tc.name, func() {
+			st := s.newDedupStorage()
+
+			_, err := st.Write(tc.ctx, tc.records)
+			s.Require().ErrorIs(err, tc.expectedErr)
+
+			actual, err := st.Write(context.Background(), []*storage.Record{
+				{DedupKey: 1, Bytes: []byte("a")},
+				{DedupKey: 2, Bytes: []byte("b")},
+			})
+			s.Require().NoError(err)
+			s.Equal(uint64(2), actual.WrittenCount)
+			s.Equal(uint64(0), actual.DuplicatesCount)
+			s.Len(actual.IDs, 2)
+		})
+	}
+}
+
+// Writers racing with the same key: exactly one is written.
+func (s *StorageSuite) TestWriteSameKeyConcurrently() {
+	const writers = 16
+
+	st := s.newDedupStorage()
+
+	var (
+		wg                sync.WaitGroup
+		mux               sync.Mutex
+		actualWritten     uint64
+		actualDuplicates  uint64
+		actualWriteErrors int
+	)
+	for range writers {
+		wg.Go(func() {
+			res, err := st.Write(context.Background(), []*storage.Record{{DedupKey: 42, Bytes: []byte("x")}})
+
+			mux.Lock()
+			defer mux.Unlock()
+
+			if err != nil {
+				actualWriteErrors++
+
+				return
+			}
+
+			actualWritten += res.WrittenCount
+			actualDuplicates += res.DuplicatesCount
+		})
+	}
+	wg.Wait()
+
+	s.Equal(0, actualWriteErrors)
+	s.Equal(uint64(1), actualWritten)
+	s.Equal(uint64(writers-1), actualDuplicates)
+}
+
+// Duplicates inside a batch and against earlier batches are counted and skipped.
+func (s *StorageSuite) TestWriteCountsDuplicates() {
+	tests := []struct {
+		name               string
+		keys               []uint64
+		expectedWritten    uint64
+		expectedDuplicates uint64
+		expectedBytes      uint64
+	}{
+		{name: "repeated in batch", keys: []uint64{1, 1, 2}, expectedWritten: 2, expectedDuplicates: 1, expectedBytes: 2},
+		{name: "seen in earlier batch", keys: []uint64{1, 3}, expectedWritten: 1, expectedDuplicates: 1, expectedBytes: 1},
+		{name: "all seen", keys: []uint64{2, 3}, expectedWritten: 0, expectedDuplicates: 2, expectedBytes: 0},
+	}
+
+	st := s.newDedupStorage()
+	for _, tc := range tests {
+		s.Run(tc.name, func() {
+			records := make([]*storage.Record, 0, len(tc.keys))
+			for _, key := range tc.keys {
+				records = append(records, &storage.Record{DedupKey: key, Bytes: []byte("x")})
+			}
+
+			actual, err := st.Write(context.Background(), records)
+			s.Require().NoError(err)
+			s.Equal(tc.expectedWritten, actual.WrittenCount)
+			s.Equal(tc.expectedDuplicates, actual.DuplicatesCount)
+			s.Equal(tc.expectedBytes, actual.WrittenBytes)
+			s.Len(actual.IDs, int(tc.expectedWritten))
+		})
+	}
 }

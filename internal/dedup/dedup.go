@@ -54,6 +54,64 @@ func (d *Deduplicator) Try(key uint64) error {
 	return nil
 }
 
+// TryAll is Try for a batch under one lock. It sets keep[i] for every key it
+// remembers and clears it for a key already remembered, including one seen
+// earlier in keys. keep must be as long as keys.
+func (d *Deduplicator) TryAll(keys []uint64, keep []bool) {
+	d.mux.Lock()
+	defer d.mux.Unlock()
+
+	now := time.Since(d.start)
+	d.expire(now)
+
+	for i, key := range keys {
+		if _, exists := d.keys[key]; exists {
+			keep[i] = false
+
+			continue
+		}
+
+		d.keys[key] = struct{}{}
+		d.added = append(d.added, addedKey{expiresAt: now + d.ttl, key: key})
+		keep[i] = true
+	}
+}
+
+// Forget removes keys so they are accepted again, for a write that failed after
+// its keys were remembered. Their entries leave added too, so the old expiry
+// never removes the same key once it has been remembered again. It searches
+// added from its end, where the keys of a failed write are, and only runs on
+// the failure path.
+func (d *Deduplicator) Forget(keys []uint64) {
+	if len(keys) == 0 {
+		return
+	}
+
+	d.mux.Lock()
+	defer d.mux.Unlock()
+
+	forget := make(map[uint64]struct{}, len(keys))
+	for _, key := range keys {
+		if _, exists := d.keys[key]; !exists {
+			continue
+		}
+
+		delete(d.keys, key)
+		forget[key] = struct{}{}
+	}
+
+	remaining := len(forget)
+
+	for i := len(d.added) - 1; i >= 0 && remaining > 0; i-- {
+		if _, ok := forget[d.added[i].key]; !ok {
+			continue
+		}
+
+		d.added = append(d.added[:i], d.added[i+1:]...)
+		remaining--
+	}
+}
+
 // expire forgets every key whose ttl has passed. Expiring here instead of with
 // a time.AfterFunc per key saves a runtime timer, a closure and a second lock
 // per written record. With expiry kept as time since start, Try went from

@@ -38,6 +38,18 @@ type (
 	}
 
 	Option func(*Storage)
+
+	// dedupHook makes remembering dedup keys part of a WAL append: keys are
+	// remembered when the writer reaches the request and forgotten if the
+	// append fails.
+	dedupHook struct {
+		dup          *dedup.Deduplicator
+		keys         []uint64
+		payloads     [][]byte
+		keep         []bool
+		duplicates   uint64
+		writtenBytes uint64
+	}
 )
 
 func WithWAL(w *wal.WAL) Option {
@@ -134,47 +146,71 @@ func (s *Storage) Write(ctx context.Context, records []*Record) (*BatchWriteResu
 		return nil, ErrEmptyRecord
 	}
 
-	var duplicates, written uint64
-	batch := make([][]byte, 0, len(records))
-	for _, record := range records {
-		select {
-		case <-ctx.Done():
-			return nil, ctx.Err()
-		default:
-		}
-
+	// Validate the whole batch before any key is remembered, so a rejected
+	// batch leaves no keys behind.
+	hook := &dedupHook{
+		dup:      s.dup,
+		keys:     make([]uint64, len(records)),
+		payloads: make([][]byte, len(records)),
+	}
+	for i, record := range records {
 		if err := record.validate(); err != nil {
 			return nil, err
 		}
 
-		if err := s.dup.Try(record.DedupKey); err != nil {
-			duplicates++
-
-			continue
-		}
-
-		batch = append(batch, record.Bytes)
-		written += uint64(len(record.Bytes))
+		hook.keys[i] = record.DedupKey
+		hook.payloads[i] = record.Bytes
 	}
 
-	result := &BatchWriteResult{
-		DuplicatesCount: duplicates,
-		WrittenCount:    uint64(len(batch)),
-		WrittenBytes:    written,
-	}
-
-	if len(batch) == 0 {
-		return result, nil
-	}
-
-	ids, err := s.wal.AppendBatch(ctx, batch)
+	ids, err := s.wal.AppendBatchWithHook(ctx, hook.payloads, hook)
 	if err != nil {
 		return nil, err
 	}
 
-	result.IDs = ids
+	return &BatchWriteResult{
+		DuplicatesCount: hook.duplicates,
+		WrittenCount:    uint64(len(ids)),
+		WrittenBytes:    hook.writtenBytes,
+		IDs:             ids,
+	}, nil
+}
 
-	return result, nil
+// Prepare remembers the keys of the batch on the WAL writer goroutine and
+// skips the duplicates. Since the writer handles one request at a time, two
+// writes with the same key cannot both pass.
+func (h *dedupHook) Prepare() []bool {
+	h.keep = make([]bool, len(h.keys))
+	h.dup.TryAll(h.keys, h.keep)
+
+	for i, keep := range h.keep {
+		if !keep {
+			h.duplicates++
+
+			continue
+		}
+
+		h.writtenBytes += uint64(len(h.payloads[i]))
+	}
+
+	return h.keep
+}
+
+// Commit has nothing to do: the keys were remembered in Prepare.
+func (h *dedupHook) Commit() {}
+
+// Abort forgets the keys Prepare remembered, so a retry of the failed write is
+// not dropped as a duplicate. It also runs when the error wraps wal.ErrBroken
+// and records may be in the log: the WAL then refuses appends until reopened,
+// and the in-memory key set is empty after a restart anyway.
+func (h *dedupHook) Abort() {
+	kept := make([]uint64, 0, len(h.keys))
+	for i, keep := range h.keep {
+		if keep {
+			kept = append(kept, h.keys[i])
+		}
+	}
+
+	h.dup.Forget(kept)
 }
 
 func (s *Storage) Read(ctx context.Context, fromID, toID uint64) ([]*Record, error) {
