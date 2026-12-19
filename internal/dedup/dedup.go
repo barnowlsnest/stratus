@@ -1,8 +1,8 @@
 package dedup
 
 import (
+	"cmp"
 	"slices"
-	"sort"
 	"sync"
 	"time"
 )
@@ -21,6 +21,12 @@ type (
 		// the expired keys are always at the front.
 		added []addedKey
 		mux   sync.Mutex
+	}
+
+	// Restored is a key and the time its record was written, for RestoreAll.
+	Restored struct {
+		WrittenAt time.Time
+		Key       uint64
 	}
 
 	addedKey struct {
@@ -94,13 +100,19 @@ func (d *Deduplicator) TTL() time.Duration {
 	return d.ttl
 }
 
-// Restore remembers key as if it was first tried at writtenAt, for what is left
-// of its ttl, to rebuild the keys of records written before a restart. A key
-// whose ttl has passed is skipped, and a writtenAt later than now counts as now,
-// so a clock that moved back keeps the key for the full ttl. A key remembered
-// already keeps the later of its two expiries. With dedup off it does nothing.
-func (d *Deduplicator) Restore(key uint64, writtenAt time.Time) {
-	if d.ttl <= 0 {
+// RestoreAll remembers each key as if it was first tried at its WrittenAt, for
+// what is left of its ttl, to rebuild the keys of records written before a
+// restart. A key whose ttl has passed is skipped, and a WrittenAt later than
+// now counts as now, so a clock that moved back keeps the key for the full
+// ttl. A key listed more than once, or remembered already, keeps its latest
+// expiry. With dedup off it does nothing.
+//
+// It takes every key at once so that repeated keys, which a WAL written with
+// dedup off or a shorter window holds, cost one map lookup each and the list
+// is sorted once: restoring them one by one searched and shifted the list per
+// repeat, quadratic in the number of keys.
+func (d *Deduplicator) RestoreAll(entries []Restored) {
+	if d.ttl <= 0 || len(entries) == 0 {
 		return
 	}
 
@@ -110,41 +122,68 @@ func (d *Deduplicator) Restore(key uint64, writtenAt time.Time) {
 	now := time.Since(d.start)
 	d.expire(now)
 
-	// writtenAt carries no monotonic reading, so Sub compares wall-clock
-	// times against the fixed start: equal write times give equal expiries,
-	// and write times in order append, instead of each expiry moving with
-	// the moment it is computed and landing mid-list.
-	expiresAt := min(writtenAt.Sub(d.start), now) + d.ttl
-	if expiresAt <= now {
+	fresh, pos := d.latestExpiries(entries, now)
+	if len(fresh) == 0 {
 		return
 	}
 
-	if _, exists := d.keys[key]; exists {
-		i := d.indexOf(key)
-		if d.added[i].expiresAt >= expiresAt {
-			return
+	// A key remembered already keeps the later of its two expiries: drop its
+	// old entry or skip the restored one.
+	skip := make([]bool, len(fresh))
+	kept := 0
+	for _, entry := range d.added {
+		if i, ok := pos[entry.key]; ok {
+			if entry.expiresAt < fresh[i].expiresAt {
+				continue
+			}
+
+			skip[i] = true
 		}
 
-		d.added = slices.Delete(d.added, i, i+1)
+		d.added[kept] = entry
+		kept++
+	}
+	d.added = d.added[:kept]
+
+	for i, entry := range fresh {
+		if skip[i] {
+			continue
+		}
+
+		d.keys[entry.key] = struct{}{}
+		d.added = append(d.added, entry)
 	}
 
-	// Keep added ordered by expiry: restored keys usually expire last, so
-	// this is an append, but a clock that moved back can place one earlier.
-	at := sort.Search(len(d.added), func(i int) bool { return d.added[i].expiresAt > expiresAt })
-	d.keys[key] = struct{}{}
-	d.added = slices.Insert(d.added, at, addedKey{expiresAt: expiresAt, key: key})
+	// Stable, so keys with one expiry keep the order they were listed in.
+	slices.SortStableFunc(d.added, func(a, b addedKey) int { return cmp.Compare(a.expiresAt, b.expiresAt) })
 }
 
-// indexOf returns the position of key in added, searching from the end. The
-// key must be remembered. Callers must hold d.mux.
-func (d *Deduplicator) indexOf(key uint64) int {
-	for i := len(d.added) - 1; i >= 0; i-- {
-		if d.added[i].key == key {
-			return i
+// latestExpiries turns entries into one entry per key with its latest expiry,
+// in the order keys were first listed, leaving out keys whose ttl has passed.
+// pos maps each key to its index in fresh. Callers must hold d.mux.
+func (d *Deduplicator) latestExpiries(entries []Restored, now time.Duration) (fresh []addedKey, pos map[uint64]int) {
+	fresh = make([]addedKey, 0, len(entries))
+	pos = make(map[uint64]int, len(entries))
+
+	for _, entry := range entries {
+		// WrittenAt carries no monotonic reading, so Sub compares wall-clock
+		// times against the fixed start: equal write times give equal expiries.
+		expiresAt := min(entry.WrittenAt.Sub(d.start), now) + d.ttl
+		if expiresAt <= now {
+			continue
 		}
+
+		if i, ok := pos[entry.Key]; ok {
+			fresh[i].expiresAt = max(fresh[i].expiresAt, expiresAt)
+
+			continue
+		}
+
+		pos[entry.Key] = len(fresh)
+		fresh = append(fresh, addedKey{expiresAt: expiresAt, key: entry.Key})
 	}
 
-	return -1
+	return fresh, pos
 }
 
 // Forget removes keys so they are accepted again, for a write that failed after

@@ -366,16 +366,25 @@ func (s *Storage) restoreKeys(ctx context.Context) error {
 		return nil
 	}
 
-	return s.scan(ctx, lo, last, func(lsn uint64, payload []byte) error {
+	// Collect every key first so the deduplicator loads them in one pass.
+	restored := make([]dedup.Restored, 0, last-lo+1)
+	err := s.scan(ctx, lo, last, func(lsn uint64, payload []byte) error {
 		r, writtenAt, err := s.decode(lsn, payload)
 		if err != nil {
 			return err
 		}
 
-		s.dup.Restore(r.DedupKey, writtenAt)
+		restored = append(restored, dedup.Restored{Key: r.DedupKey, WrittenAt: writtenAt})
 
 		return nil
 	})
+	if err != nil {
+		return err
+	}
+
+	s.dup.RestoreAll(restored)
+
+	return nil
 }
 
 // writtenAt reads the write time of the record at lsn.
