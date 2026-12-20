@@ -167,7 +167,7 @@ func (s *StopSuite) TestStopEndsTails() {
 	s.waitFor(str.watching, "tail")
 
 	started := time.Now()
-	forced := stopGRPC(grpcServer, apiServer, stopWait)
+	forced := stopGRPC(stopArgs{grpc: grpcServer, api: apiServer, timeout: stopWait})
 	elapsed := time.Since(started)
 
 	s.False(forced)
@@ -207,7 +207,7 @@ func (s *StopSuite) TestStopUnaryInProgress() {
 			s.waitFor(str.adding, "add")
 
 			started := time.Now()
-			actualForced := stopGRPC(grpcServer, apiServer, limit)
+			actualForced := stopGRPC(stopArgs{grpc: grpcServer, api: apiServer, timeout: limit})
 			elapsed := time.Since(started)
 
 			s.Equal(tc.expectedForced, actualForced)
@@ -248,13 +248,13 @@ func (s *StopSuite) TestStopServingStopsCacheLast() {
 	s.waitFor(str.adding, "add")
 
 	addDoneAtCacheStop := false
-	forced := stopServing(grpcServer, apiServer, stopWait, func() {
+	forced := stopServing(stopArgs{grpc: grpcServer, api: apiServer, timeout: stopWait, stopCache: func() {
 		select {
 		case <-str.added:
 			addDoneAtCacheStop = true
 		default:
 		}
-	})
+	}})
 
 	s.False(forced)
 	s.True(addDoneAtCacheStop)
@@ -270,7 +270,9 @@ func (s *StopSuite) TestShutdownReturnsNil() {
 	quiet := logger.New(logger.Config{Level: logger.ErrorLevel, Format: logger.TextFormat})
 
 	cacheStopped := false
-	actual := shutdown(context.Canceled, quiet, nil, grpcServer, apiServer, stopWait, func() { cacheStopped = true })
+	actual := shutdown(context.Canceled, stopArgs{
+		log: quiet, grpc: grpcServer, api: apiServer, timeout: stopWait, stopCache: func() { cacheStopped = true },
+	})
 
 	s.NoError(actual)
 	s.True(cacheStopped)
@@ -333,7 +335,7 @@ func (s *StopSuite) TestStopEndsTailBlockedInSend() {
 	s.waitStalled(str)
 
 	started := time.Now()
-	actual := stopGRPC(grpcServer, apiServer, limit)
+	actual := stopGRPC(stopArgs{grpc: grpcServer, api: apiServer, timeout: limit})
 	elapsed := time.Since(started)
 
 	s.True(actual)
