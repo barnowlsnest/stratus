@@ -30,6 +30,28 @@ const (
 	formatFile = "stratus.format"
 )
 
+// writeClock hands out record write times that never go back, so the startup
+// binary search over write times is exact even when the wall clock moves back:
+// while it is behind, records keep the last time handed out. It is used only on
+// the WAL writer goroutine.
+type writeClock struct {
+	now  func() time.Time
+	last time.Time
+}
+
+func (c *writeClock) next() time.Time {
+	// Round(0) drops the monotonic reading, so Before compares wall-clock
+	// times, the only ones stored; the monotonic clock never moves back and
+	// would let a rolled-back wall time through.
+	at := c.now().Round(0)
+	if at.Before(c.last) {
+		at = c.last
+	}
+	c.last = at
+
+	return at
+}
+
 // encodeRecord returns body behind a header holding key. The write time is
 // set later by stampWrittenAt, when the WAL writer reaches the record.
 func encodeRecord(key uint64, body []byte) []byte {

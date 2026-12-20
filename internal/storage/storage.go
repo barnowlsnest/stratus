@@ -33,7 +33,10 @@ type (
 		wal        *wal.WAL
 		dup        *dedup.Deduplicator
 		dir        string
-		subsWG     sync.WaitGroup
+		// clock stamps written records; only the WAL writer goroutine uses it
+		// after New.
+		clock  writeClock
+		subsWG sync.WaitGroup
 	}
 
 	BatchWriteResult struct {
@@ -50,6 +53,7 @@ type (
 	// append fails.
 	dedupHook struct {
 		dup          *dedup.Deduplicator
+		clock        *writeClock
 		keys         []uint64
 		payloads     [][]byte
 		keep         []bool
@@ -85,8 +89,9 @@ func WithMaxReadBatchSize(size uint64) Option {
 
 // New builds the storage, reads the format file in the WAL directory (writing
 // it the first time) and puts back the dedup keys of the records written within
-// the dedup window, so a retry across a restart is still a duplicate. Reading
-// them stops with ctx's error once ctx is done.
+// the dedup window, so a retry across a restart is still a duplicate. It starts
+// the write clock at the newest record's write time, so write times never go
+// back across a restart either. Reading stops with ctx's error once ctx is done.
 func New(ctx context.Context, opts ...Option) (*Storage, error) {
 	s := new(Storage)
 	for _, opt := range opts {
@@ -104,6 +109,10 @@ func New(ctx context.Context, opts ...Option) (*Storage, error) {
 		return nil, err
 	}
 	s.legacyLast = legacyLast
+
+	if err := s.loadLastWrittenAt(ctx); err != nil {
+		return nil, err
+	}
 
 	if err := s.restoreKeys(ctx); err != nil {
 		return nil, err
@@ -177,6 +186,7 @@ func (s *Storage) Write(ctx context.Context, records []*Record) (*BatchWriteResu
 	// batch leaves no keys behind.
 	hook := &dedupHook{
 		dup:      s.dup,
+		clock:    &s.clock,
 		keys:     make([]uint64, len(records)),
 		payloads: make([][]byte, len(records)),
 	}
@@ -205,12 +215,12 @@ func (s *Storage) Write(ctx context.Context, records []*Record) (*BatchWriteResu
 // Prepare remembers the keys of the batch on the WAL writer goroutine, skips
 // the duplicates and sets the write time of the kept records. Since the writer
 // handles one request at a time, two writes with the same key cannot both pass,
-// and write times follow record IDs unless the clock moves back.
+// and write times never go back as record IDs go up.
 func (h *dedupHook) Prepare() []bool {
 	h.keep = make([]bool, len(h.keys))
 	h.dup.TryAll(h.keys, h.keep)
 
-	now := time.Now()
+	now := h.clock.next()
 	for i, keep := range h.keep {
 		if !keep {
 			h.duplicates++
@@ -331,9 +341,9 @@ func (s *Storage) decode(lsn uint64, payload []byte) (r *Record, writtenAt time.
 }
 
 // restoreKeys puts back into the deduplicator the keys of the records written
-// within its ttl. Write times follow record IDs, so it finds the first such
-// record with a binary search and reads from there to the end. If the clock
-// moved back between writes, records near that boundary can be missed.
+// within its ttl. Write times never go back as record IDs go up (see
+// writeClock), so it finds the first such record with a binary search and
+// reads from there to the end.
 func (s *Storage) restoreKeys(ctx context.Context) error {
 	ttl := s.dup.TTL()
 	first, last := s.Range()
@@ -383,6 +393,25 @@ func (s *Storage) restoreKeys(ctx context.Context) error {
 	}
 
 	s.dup.RestoreAll(restored)
+
+	return nil
+}
+
+// loadLastWrittenAt starts the write clock at the newest record's write time,
+// so a clock that is behind after a restart cannot stamp records earlier than
+// the ones before them. A WAL with no record carrying a header leaves it at
+// zero.
+func (s *Storage) loadLastWrittenAt(ctx context.Context) error {
+	first, last := s.Range()
+	if last == 0 || last < first || last <= s.legacyLast {
+		return nil
+	}
+
+	at, err := s.writtenAt(ctx, last)
+	if err != nil {
+		return err
+	}
+	s.clock.last = at
 
 	return nil
 }
@@ -496,6 +525,9 @@ func (s *Storage) validate() error {
 func (s *Storage) applyDefaults() {
 	if s.maxReadBatchSize == 0 {
 		s.maxReadBatchSize = defaultReadBatchSize
+	}
+	if s.clock.now == nil {
+		s.clock.now = time.Now
 	}
 }
 

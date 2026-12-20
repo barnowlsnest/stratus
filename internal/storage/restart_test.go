@@ -127,37 +127,33 @@ func (s *StorageSuite) TestOpenLegacyDir() {
 }
 
 // A record after the legacy boundary whose header can't be decoded fails the
-// read and, when it is inside the dedup window, the next start.
+// read and, as the newest record, the next start, with dedup on or off: start
+// reads the newest record's write time either way.
 func (s *StorageSuite) TestBadRecordHeader() {
-	dir := s.T().TempDir()
-
-	_, closeWAL, err := s.openAt(dir, time.Minute)
-	s.Require().NoError(err)
-	closeWAL()
-
-	w, _, err := wal.Open(dir)
-	s.Require().NoError(err)
-	_, err = w.Append(context.Background(), []byte("no header"))
-	s.Require().NoError(err)
-	s.Require().NoError(w.Close())
-
 	tests := []struct {
 		name   string
-		action func() error
+		reopen bool
+		action func(dir string, st *storage.Storage) error
 	}{
 		{
 			name: "read",
-			action: func() error {
-				st, _, err := s.openAt(dir, 0)
-				s.Require().NoError(err)
-
+			action: func(_ string, st *storage.Storage) error {
 				return st.ReadEach(context.Background(), 1, 1, func(*storage.Record) error { return nil })
 			},
 		},
 		{
-			name: "start",
-			action: func() error {
+			name:   "start with dedup on",
+			reopen: true,
+			action: func(dir string, _ *storage.Storage) error {
 				_, _, err := s.openAt(dir, time.Minute)
+				return err
+			},
+		},
+		{
+			name:   "start with dedup off",
+			reopen: true,
+			action: func(dir string, _ *storage.Storage) error {
+				_, _, err := s.openAt(dir, 0)
 				return err
 			},
 		},
@@ -165,15 +161,35 @@ func (s *StorageSuite) TestBadRecordHeader() {
 
 	for _, tc := range tests {
 		s.Run(tc.name, func() {
-			actual := tc.action()
+			dir := s.T().TempDir()
+
+			w, _, err := wal.Open(dir)
+			s.Require().NoError(err)
+
+			// Open storage first, so the bad record is the only one and comes
+			// after the legacy boundary.
+			st, err := storage.New(context.Background(),
+				storage.WithWAL(w), storage.WithDir(dir), storage.WithDeduplicator(dedup.New(0)))
+			s.Require().NoError(err)
+			_, err = w.Append(context.Background(), []byte("no header"))
+			s.Require().NoError(err)
+
+			if tc.reopen {
+				s.Require().NoError(w.Close())
+			} else {
+				s.T().Cleanup(func() { _ = w.Close() })
+			}
+
+			actual := tc.action(dir, st)
 			s.Require().ErrorIs(actual, storage.ErrBadRecordHeader)
 		})
 	}
 }
 
-// storage.New stops reloading dedup keys once its context is done, so a
-// shutdown signal during a long reload is not held up by it. With dedup off
-// there is nothing to reload and the context is not consulted.
+// storage.New stops reading the WAL once its context is done, so a shutdown
+// signal during a long dedup key reload is not held up by it. It reads the
+// newest record's write time even with dedup off; an empty WAL has nothing to
+// read and the context is not consulted.
 func (s *StorageSuite) TestNewStopsOnDoneContext() {
 	canceled, cancel := context.WithCancel(context.Background())
 	cancel()
@@ -186,10 +202,12 @@ func (s *StorageSuite) TestNewStopsOnDoneContext() {
 		expectedErr error
 		name        string
 		window      time.Duration
+		empty       bool
 	}{
 		{name: "canceled", ctx: canceled, window: time.Minute, expectedErr: context.Canceled},
 		{name: "deadline passed", ctx: expired, window: time.Minute, expectedErr: context.DeadlineExceeded},
-		{name: "dedup off", ctx: canceled, window: 0, expectedErr: nil},
+		{name: "dedup off", ctx: canceled, window: 0, expectedErr: context.Canceled},
+		{name: "empty WAL", ctx: canceled, window: time.Minute, empty: true, expectedErr: nil},
 	}
 
 	for _, tc := range tests {
@@ -198,8 +216,10 @@ func (s *StorageSuite) TestNewStopsOnDoneContext() {
 
 			st, closeWAL, err := s.openAt(dir, time.Minute)
 			s.Require().NoError(err)
-			_, err = st.Write(context.Background(), s.newRecordsWithKeys(1, 2, 3))
-			s.Require().NoError(err)
+			if !tc.empty {
+				_, err = st.Write(context.Background(), s.newRecordsWithKeys(1, 2, 3))
+				s.Require().NoError(err)
+			}
 			closeWAL()
 
 			_, _, actual := s.openAtCtx(tc.ctx, dir, tc.window)

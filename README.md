@@ -58,8 +58,11 @@ it anywhere else.
   (`dedup_window`, default `1m`) causes the record to be dropped and counted as a duplicate.
   Each record is stored with its key and write time, and on startup the keys of the records
   written within `dedup_window` are loaded again, so a retry across a restart is still a
-  duplicate. Limits: keys of records removed by `Delete` are not remembered after a restart, and
-  a clock that moved back between writes can make startup miss keys near the window's edge.
+  duplicate. Stored write times never go back: while the clock is behind, records keep the last
+  stored time, also across a restart. Limits: keys of records removed by `Delete` are not
+  remembered after a restart; keys of records written while the clock was behind can expire
+  early by up to the size of that rollback; and a clock that jumps forward across a restart makes
+  keys expire early by the size of the jump.
   The first start on a WAL written by an older version writes a `stratus.format` file in
   `wal_dir`. Records already in the WAL are read as before but have no stored key. A WAL written
   by this version can't be read correctly by an older one.
