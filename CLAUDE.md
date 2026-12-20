@@ -57,7 +57,13 @@ same), then blocks forever consuming a `storage.Subscribe` follower channel
 (buffered by `subscriber_buffer`, default 1024). It puts every record already waiting into the LRU
 and then fires one `notify()`, so each `ReadOffset` tail wakes to a batch and sends it as one
 message; a `notify()` per record made gRPC socket writes and the notify lock the bottleneck with
-many tails. Startup waits on `WaitForStart` before
+many tails. If the follower ends with an error (a record that cannot be decoded, a follower failure), the
+`storage.Subscription`'s `Err()` reports it and `Start` returns it wrapped in `stream.ErrFeedStopped`;
+`runStream` then cancels the signal context with it as the cause, so the server shuts down as on a
+signal and `run` returns it (non-zero exit, for a supervisor to restart). From then on `Add` returns
+`ErrFeedStopped` (`UNAVAILABLE`) instead of reporting records that will never become readable:
+before writing, or after writing if the feed failed while it waited. A cancelled context is a
+normal stop: `Err()` is nil and `Start` returns nil. Startup waits on `WaitForStart` before
 serving, so the cache is warm before the first RPC.
 
 Reads go through the cache: `Stream.Get` clamps the range in storage to the last ID the cache-fill

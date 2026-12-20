@@ -457,8 +457,22 @@ func (s *ServerSuite) TestShutdownTwice() {
 	})
 }
 
-func (s *ServerSuite) TestToStatusShuttingDown() {
-	expected := codes.Unavailable
-	actual := status.Code(toStatus(fmt.Errorf("wrapped: %w", ErrShuttingDown)))
-	s.Equal(expected, actual)
+// A server that is shutting down, and a stream whose live feed has failed,
+// both report UNAVAILABLE so clients retry elsewhere or later.
+func (s *ServerSuite) TestToStatusUnavailable() {
+	tests := []struct {
+		name string
+		err  error
+	}{
+		{name: "shutting down", err: ErrShuttingDown},
+		{name: "feed stopped", err: stream.ErrFeedStopped},
+	}
+
+	for _, tc := range tests {
+		s.Run(tc.name, func() {
+			expected := codes.Unavailable
+			actual := status.Code(toStatus(fmt.Errorf("wrapped: %w", tc.err)))
+			s.Equal(expected, actual)
+		})
+	}
 }

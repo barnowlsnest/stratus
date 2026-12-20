@@ -3,6 +3,7 @@ package stream
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -40,6 +41,10 @@ type (
 		recent  *recent
 		stop    context.CancelFunc
 		started atomic.Bool
+		// failed is set when the live feed ends with an error. It is set before
+		// started is cleared, so a waiter that sees the stream stopped also sees
+		// whether it failed.
+		failed atomic.Bool
 		// lastCached is the highest ID the cache-fill loop has put into the LRU.
 		// The loop receives IDs in order with no gaps, so every ID up to it has
 		// been cached; reads stop here so they never miss on a fresh record.
@@ -180,7 +185,7 @@ func (s *Stream) Start(ctx context.Context) error {
 	}
 	s.lastCached.Store(last)
 
-	records, err := s.storage.Subscribe(pCtx, last, s.subscriberBuffer)
+	sub, err := s.storage.Subscribe(pCtx, last, s.subscriberBuffer)
 	if err != nil {
 		return err
 	}
@@ -191,6 +196,7 @@ func (s *Stream) Start(ctx context.Context) error {
 	s.started.Store(true)
 	limit := max(s.subscriberBuffer, 1)
 	batch := make([]*storage.Record, 0, limit)
+	records := sub.Records()
 	for r := range records {
 		batch = receiveWaiting(records, append(batch, r), limit)
 		s.cacheBatch(batch)
@@ -200,8 +206,24 @@ func (s *Stream) Start(ctx context.Context) error {
 		s.notify()
 	}
 
+	return s.endFeed(sub.Err())
+}
+
+// endFeed marks the stream stopped once its live feed has ended and wakes every
+// waiter. A feed that ended with feedErr marks the stream failed first, so an
+// Add that sees it stopped also sees the failure, and returns feedErr wrapped
+// in ErrFeedStopped; a normal stop returns nil.
+func (s *Stream) endFeed(feedErr error) error {
+	if feedErr != nil {
+		s.failed.Store(true)
+	}
+
 	s.started.Swap(false)
 	s.notify()
+
+	if feedErr != nil {
+		return fmt.Errorf("%w: %w", ErrFeedStopped, feedErr)
+	}
 
 	return nil
 }
@@ -235,7 +257,15 @@ func (s *Stream) IsStarted() bool {
 	return s.started.Load()
 }
 
+// Add writes records and waits until they are cached. It returns ErrFeedStopped
+// without writing once the live feed has failed, and also when the feed fails
+// before the records it wrote were cached: they are durable but not readable
+// until a restart.
 func (s *Stream) Add(ctx context.Context, records []*storage.Record) (AddResult, error) {
+	if s.failed.Load() {
+		return AddResult{}, ErrFeedStopped
+	}
+
 	res, err := s.storage.Write(ctx, records)
 	if err != nil {
 		return AddResult{}, err
@@ -247,6 +277,9 @@ func (s *Stream) Add(ctx context.Context, records []*storage.Record) (AddResult,
 
 	addedLast := res.IDs[len(res.IDs)-1]
 	s.waitCached(ctx, addedLast)
+	if s.lastCached.Load() < addedLast && s.failed.Load() {
+		return AddResult{}, ErrFeedStopped
+	}
 
 	result := AddResult{
 		StreamRange: s.streamRange(),
@@ -299,7 +332,8 @@ func receiveWaiting(records <-chan *storage.Record, batch []*storage.Record, lim
 
 // waitCached blocks until the cache-fill loop has put id into the cache, ctx
 // ends, or the stream stops. The records are already durable in every case, so
-// giving up early is not an error: Add still reports what it wrote.
+// giving up early on ctx or a normal stop is not an error: Add still reports
+// what it wrote. Add checks for a failed feed itself.
 func (s *Stream) waitCached(ctx context.Context, id uint64) {
 	for {
 		ready := s.DataReady()

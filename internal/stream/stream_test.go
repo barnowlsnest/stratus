@@ -28,11 +28,14 @@ func TestStreamSuite(t *testing.T) {
 }
 
 // started is a running stream over a fresh WAL, with direct handles on its
-// storage and cache so tests can check what reached each.
+// WAL, storage and cache so tests can check what reached each, and the error
+// Start returned once it does.
 type started struct {
-	stream  *stream.Stream
-	storage *storage.Storage
-	cache   *lru.LRU[storage.Record]
+	stream   *stream.Stream
+	wal      *wal.WAL
+	storage  *storage.Storage
+	cache    *lru.LRU[storage.Record]
+	startErr <-chan error
 }
 
 // newRecords builds count records with dedup keys unique within the suite.
@@ -113,8 +116,9 @@ func (s *StreamSuite) startWith(cfg startConfig) *started {
 	)
 	s.Require().NoError(err)
 
+	startErr := make(chan error, 1)
 	var wg sync.WaitGroup
-	wg.Go(func() { _ = str.Start(context.Background()) })
+	wg.Go(func() { startErr <- str.Start(context.Background()) })
 	s.Require().NoError(str.WaitForStart(context.Background(), startTimeout))
 
 	s.T().Cleanup(func() {
@@ -123,7 +127,7 @@ func (s *StreamSuite) startWith(cfg startConfig) *started {
 		_ = w.Close()
 	})
 
-	return &started{stream: str, storage: st, cache: cache}
+	return &started{stream: str, wal: w, storage: st, cache: cache, startErr: startErr}
 }
 
 // Add returns only once every record it wrote is already in the cache, and the
