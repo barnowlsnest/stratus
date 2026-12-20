@@ -7,7 +7,12 @@ import (
 	"github.com/barnowlsnest/go-configlib/v2/pkg/configs"
 )
 
-var ErrIncompleteTLS = errors.New("config: tls_cert_file and tls_key_file must be set together")
+var (
+	ErrIncompleteTLS = errors.New("config: tls_cert_file and tls_key_file must be set together")
+	// ErrInvalidShutdownTimeout rejects a shutdown_timeout of zero or less, which
+	// would force-stop every open RPC the moment shutdown starts.
+	ErrInvalidShutdownTimeout = errors.New("config: shutdown_timeout must be greater than zero")
+)
 
 const (
 	// DefaultWALBatchSize is the number of records the wal groups into a single fsync batch.
@@ -35,6 +40,7 @@ type Config struct {
 	WALDir            string        `name:"wal_dir" usage:"wal segments folder"`
 	Host              string        `name:"host" default:"127.0.0.1" usage:"host to listen on"`
 	DedupWindow       time.Duration `name:"dedup_window" default:"1m" usage:"deduplication window"`
+	ShutdownTimeout   time.Duration `name:"shutdown_timeout" default:"30s" usage:"how long shutdown waits for open RPCs before forcing a stop"`
 	WALMaxSegmentSize int64         `name:"wal_max_segment_size" usage:"maximum wal segment size in bytes before rotation"`
 	MaxBatchReadSize  int           `name:"max_batch_read_size" default:"1024" usage:"maximum number of records in one ReadOffset message"`
 	MaxReadBytes      int           `name:"max_read_bytes" default:"32000" usage:"maximum encoded bytes in one ReadOffset message"`
@@ -64,6 +70,10 @@ func (c *Config) TLSEnabled() bool {
 func (c *Config) Validate() error {
 	if (c.TLSCertFile == "") != (c.TLSKeyFile == "") {
 		return ErrIncompleteTLS
+	}
+
+	if c.ShutdownTimeout <= 0 {
+		return ErrInvalidShutdownTimeout
 	}
 
 	return nil

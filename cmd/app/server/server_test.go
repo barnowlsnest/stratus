@@ -12,6 +12,8 @@ import (
 	"github.com/barnowlsnest/go-wallib/pkg/wal"
 	"github.com/stretchr/testify/suite"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 	"google.golang.org/grpc/test/bufconn"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/durationpb"
@@ -342,4 +344,121 @@ func (s *ServerSuite) TestReadOffsetTailsNewRecords() {
 			}
 		})
 	}
+}
+
+// idleStream has nothing to read, so a tail reading it is caught up and waits
+// for a wake-up that never comes. onRead, when set, runs inside every read.
+type idleStream struct {
+	Stream
+	onRead func()
+}
+
+func (f *idleStream) GetBatch(_ context.Context, _, _ uint64, dst []*storage.Record) ([]*storage.Record, error) {
+	if f.onRead != nil {
+		f.onRead()
+	}
+
+	return dst, nil
+}
+
+func (*idleStream) FirstID() uint64 { return 1 }
+
+func (*idleStream) Watch() (wake <-chan struct{}, stop func()) {
+	return make(chan struct{}), func() {}
+}
+
+// Shutdown ends open tails with UNAVAILABLE, whether they are waiting for
+// records or always have more to read, and tails opened after it end at once.
+// A tail used to run until its own timeout, up to 24h, and GracefulStop waited
+// for it.
+func (s *ServerSuite) TestReadOffsetEndsOnShutdown() {
+	const (
+		// before the tail opens
+		shutdownBefore = iota
+		// inside the tail's read, so the tail is sure to wait after it
+		shutdownWhileReading
+		// once the tail is running
+		shutdownAfter
+	)
+
+	tests := []struct {
+		name     string
+		busy     bool
+		shutdown int
+	}{
+		{name: "caught-up tail", shutdown: shutdownWhileReading},
+		{name: "busy tail", busy: true, shutdown: shutdownAfter},
+		{name: "tail opened after shutdown", shutdown: shutdownBefore},
+	}
+
+	for _, tc := range tests {
+		s.Run(tc.name, func() {
+			idle := &idleStream{}
+			var str Stream = idle
+			if tc.busy {
+				str = busyStream{}
+			}
+
+			srv := New(str)
+			switch tc.shutdown {
+			case shutdownBefore:
+				srv.Shutdown()
+			case shutdownWhileReading:
+				idle.onRead = srv.Shutdown
+			}
+
+			req := &stratusv1api.ReadOffsetRequest{
+				StartId:    1,
+				MaxRecords: 1 << 40,
+				Timeout:    durationpb.New(time.Hour),
+			}
+			done := make(chan error, 1)
+			go func() { done <- srv.ReadOffset(req, &countingSender{}) }()
+
+			if tc.shutdown == shutdownAfter {
+				srv.Shutdown()
+			}
+
+			select {
+			case err := <-done:
+				expected := codes.Unavailable
+				actual := status.Code(err)
+				s.Equal(expected, actual)
+			case <-time.After(readOffsetWait):
+				s.Fail("ReadOffset kept running after Shutdown")
+			}
+		})
+	}
+}
+
+// Unary RPCs keep working after Shutdown, so the ones in progress when it is
+// called finish normally.
+func (s *ServerSuite) TestUnaryWorksAfterShutdown() {
+	str, _ := s.startServer()
+	srv := New(str)
+	srv.Shutdown()
+
+	res, err := srv.Add(context.Background(), &stratusv1api.AddRequest{
+		Records: []*stratusv1api.InputRecord{{DedupKey: 1, RawData: []byte("v")}},
+	})
+	s.Require().NoError(err)
+	s.Equal(uint64(1), res.GetAddedRecords().GetStart())
+
+	read, err := srv.ReadRange(context.Background(), &stratusv1api.ReadRangeRequest{StartId: 1, EndId: 1})
+	s.Require().NoError(err)
+	s.Len(read.GetRecords(), 1)
+}
+
+func (s *ServerSuite) TestShutdownTwice() {
+	srv := New(&idleStream{})
+	s.NotPanics(func() {
+		srv.Shutdown()
+		srv.Shutdown()
+	})
+}
+
+func (s *ServerSuite) TestToStatusShuttingDown() {
+	expected := codes.Unavailable
+	actual := status.Code(toStatus(fmt.Errorf("wrapped: %w", ErrShuttingDown)))
+	s.Equal(expected, actual)
 }

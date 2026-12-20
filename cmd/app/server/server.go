@@ -17,6 +17,9 @@ import (
 	"github.com/barnowlsnest/stratus/internal/stream"
 )
 
+// ErrShuttingDown ends ReadOffset tails once Shutdown is called.
+var ErrShuttingDown = errors.New("server: shutting down")
+
 var (
 	readOffsetMinTimeout = 61 * time.Millisecond
 	readOffsetMaxTimeout = 24 * time.Hour
@@ -55,12 +58,44 @@ type (
 	Server struct {
 		stratusv1.UnsafeStreamServiceServer
 		stream Stream
+		// shutdown is closed by Shutdown; ReadOffset tails watch it.
+		shutdown     chan struct{}
+		shutdownOnce sync.Once
 	}
 )
 
 func New(s Stream) *Server {
 	return &Server{
-		stream: s,
+		stream:   s,
+		shutdown: make(chan struct{}),
+	}
+}
+
+// Shutdown ends every open ReadOffset tail, and every one opened after it, with
+// ErrShuttingDown. Unary RPCs are not affected. Calling it again does nothing.
+// Call it before GracefulStop: a tail otherwise runs until its own timeout,
+// which can be 24h, and GracefulStop waits for it.
+func (s *Server) Shutdown() {
+	s.shutdownOnce.Do(func() { close(s.shutdown) })
+}
+
+// tailDone reports whether a ReadOffset tail ends before its next read, and the
+// error it ends with: ErrShuttingDown after Shutdown, nil once it has sent
+// what was asked or its timeout has passed.
+func (s *Server) tailDone(ctx context.Context, nextID, endID uint64) (stop bool, err error) {
+	if s.isShuttingDown() {
+		return true, toStatus(ErrShuttingDown)
+	}
+
+	return nextID >= endID || ctx.Err() != nil, nil
+}
+
+func (s *Server) isShuttingDown() bool {
+	select {
+	case <-s.shutdown:
+		return true
+	default:
+		return false
 	}
 }
 
@@ -125,8 +160,8 @@ func (s *Server) ReadOffset(req *stratusv1.ReadOffsetRequest, str grpc.ServerStr
 		// Checked on every pass, not only while waiting: a tail that always has
 		// records to read never reaches the wait below, and reads from the cache
 		// do not look at ctx.
-		if nextID >= endID || ctx.Err() != nil {
-			return nil
+		if stop, err := s.tailDone(ctx, nextID, endID); stop {
+			return err
 		}
 
 		firstID := s.stream.FirstID()
@@ -151,6 +186,11 @@ func (s *Server) ReadOffset(req *stratusv1.ReadOffsetRequest, str grpc.ServerStr
 
 		if len(recs) > 0 {
 			out, release := borrowOutputRecords(recs)
+			// Send blocks while the client's flow-control window is full, and
+			// only the stream ending unblocks it, so a tail whose client stops
+			// reading does not see Shutdown. The forced stop at shutdown_timeout
+			// closes its connection; gRPC allows no safe earlier way out, as Send
+			// must not run after the handler returns.
 			err := str.Send(&stratusv1.ReadResponse{Records: out})
 			release()
 			if err != nil {
@@ -165,6 +205,8 @@ func (s *Server) ReadOffset(req *stratusv1.ReadOffsetRequest, str grpc.ServerStr
 		case <-wake:
 		case <-ctx.Done():
 			return nil
+		case <-s.shutdown:
+			return toStatus(ErrShuttingDown)
 		}
 	}
 }
@@ -313,6 +355,8 @@ func toStatus(err error) error {
 		return status.Error(codes.InvalidArgument, err.Error())
 	case errors.Is(err, stream.ErrAllSkipped):
 		return status.Error(codes.AlreadyExists, err.Error())
+	case errors.Is(err, ErrShuttingDown):
+		return status.Error(codes.Unavailable, err.Error())
 	case errors.Is(err, context.Canceled):
 		return status.Error(codes.Canceled, err.Error())
 	case errors.Is(err, context.DeadlineExceeded):

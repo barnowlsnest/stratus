@@ -287,6 +287,19 @@ ch, err := c.ReadOffset(ctx, 1, 100, 30*time.Second)
 for r := range ch {
     fmt.Println(r.ID, string(r.RawData))
 }
+
+// Live tail that also reports why it ended: Err is nil after a normal end,
+// UNAVAILABLE when the server shut down.
+tail, err := c.ReadOffsetTail(ctx, 1, 100, 30*time.Second)
+if err != nil {
+    return err
+}
+for r := range tail.Records() {
+    fmt.Println(r.ID, string(r.RawData))
+}
+if err := tail.Err(); err != nil {
+    return err
+}
 ```
 
 `Dial` gives the client ownership of the connection (`Close` shuts it down); `New` wraps a
@@ -310,6 +323,7 @@ Settings come from flags or environment variables of the same name (uppercased).
 | `wal_dir`              | —           | WAL segment directory (required)                                                                                           |
 | `log_level`            | `info`      | log level                                                                                                                  |
 | `dedup_window`         | `1m`        | how long a dedup key is remembered, including across a restart                                                             |
+| `shutdown_timeout`     | `30s`       | on SIGINT/SIGTERM, how long open RPCs may run before the server forces a stop; tails end at once with `UNAVAILABLE`        |
 | `cache_size`           | `4096`      | LRU capacity in records                                                                                                    |
 | `subscriber_buffer`    | `1024`      | records the WAL follower can queue for the cache, and the newest records tails read without the LRU lock                   |
 | `wal_batch_size`       | `16`        | WAL records per fsync batch                                                                                                |

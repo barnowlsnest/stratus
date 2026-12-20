@@ -1,0 +1,342 @@
+package main
+
+import (
+	"context"
+	"net"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/barnowlsnest/go-logslib/v2/pkg/logger"
+	"github.com/stretchr/testify/suite"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/credentials/insecure"
+	"google.golang.org/grpc/status"
+	"google.golang.org/grpc/test/bufconn"
+	"google.golang.org/protobuf/types/known/durationpb"
+
+	stratusv1 "github.com/barnowlsnest/stratus/api/grpc/stratus/v1"
+	"github.com/barnowlsnest/stratus/cmd/app/server"
+	"github.com/barnowlsnest/stratus/internal/storage"
+	"github.com/barnowlsnest/stratus/internal/stream"
+)
+
+const (
+	// stopWait bounds how long a test waits for an RPC to start or end.
+	stopWait = 5 * time.Second
+	// tailTimeout is far longer than any test runs, as a real tail's timeout can be.
+	tailTimeout = time.Hour
+	// addExit is how long a canceled Add takes to return.
+	addExit = 100 * time.Millisecond
+)
+
+// stopStream is a server.Stream with nothing to read. It reports when a tail
+// starts watching, when an Add starts and when it returns. Its Add returns
+// after addDelay, or, when addDelay is negative, addExit after its context is
+// canceled, like a WAL write the writer had already accepted.
+type stopStream struct {
+	server.Stream
+	watching chan struct{}
+	adding   chan struct{}
+	added    chan struct{}
+	addDelay time.Duration
+}
+
+func newStopStream(addDelay time.Duration) *stopStream {
+	return &stopStream{
+		watching: make(chan struct{}, 1),
+		adding:   make(chan struct{}, 1),
+		added:    make(chan struct{}),
+		addDelay: addDelay,
+	}
+}
+
+func (f *stopStream) GetBatch(_ context.Context, _, _ uint64, dst []*storage.Record) ([]*storage.Record, error) {
+	return dst, nil
+}
+
+func (f *stopStream) FirstID() uint64 { return 1 }
+
+func (f *stopStream) Watch() (wake <-chan struct{}, stop func()) {
+	f.watching <- struct{}{}
+
+	return make(chan struct{}), func() {}
+}
+
+func (f *stopStream) Add(ctx context.Context, _ []*storage.Record) (stream.AddResult, error) {
+	f.adding <- struct{}{}
+	defer close(f.added)
+
+	if f.addDelay < 0 {
+		<-ctx.Done()
+		time.Sleep(addExit)
+		return stream.AddResult{}, ctx.Err()
+	}
+
+	select {
+	case <-time.After(f.addDelay):
+		return stream.AddResult{}, nil
+	case <-ctx.Done():
+		return stream.AddResult{}, ctx.Err()
+	}
+}
+
+type StopSuite struct {
+	suite.Suite
+}
+
+func TestStopSuite(t *testing.T) {
+	suite.Run(t, new(StopSuite))
+}
+
+// serve starts a gRPC server for str over bufconn and returns it with a client.
+func (s *StopSuite) serve(str server.Stream) (grpcServer *grpc.Server, apiServer *server.Server, client stratusv1.StreamServiceClient) {
+	s.T().Helper()
+
+	lis := bufconn.Listen(1 << 20)
+	grpcServer = grpc.NewServer()
+	apiServer = server.New(str)
+	stratusv1.RegisterStreamServiceServer(grpcServer, apiServer)
+
+	served := make(chan struct{})
+	go func() {
+		defer close(served)
+		_ = grpcServer.Serve(lis)
+	}()
+
+	conn, err := grpc.NewClient("passthrough:///bufnet",
+		grpc.WithTransportCredentials(insecure.NewCredentials()),
+		grpc.WithContextDialer(func(ctx context.Context, _ string) (net.Conn, error) { return lis.DialContext(ctx) }))
+	s.Require().NoError(err)
+
+	s.T().Cleanup(func() {
+		_ = conn.Close()
+		grpcServer.Stop()
+		<-served
+	})
+
+	return grpcServer, apiServer, stratusv1.NewStreamServiceClient(conn)
+}
+
+// waitFor fails the test unless ch receives within stopWait.
+func (s *StopSuite) waitFor(ch <-chan struct{}, what string) {
+	s.T().Helper()
+
+	select {
+	case <-ch:
+	case <-time.After(stopWait):
+		s.FailNow(what + " did not start")
+	}
+}
+
+// receiveErr returns the error that ends the tail, or fails after stopWait.
+func (s *StopSuite) receiveErr(tail grpc.ServerStreamingClient[stratusv1.ReadResponse]) error {
+	s.T().Helper()
+
+	done := make(chan error, 1)
+	go func() {
+		for {
+			if _, err := tail.Recv(); err != nil {
+				done <- err
+				return
+			}
+		}
+	}()
+
+	select {
+	case err := <-done:
+		return err
+	case <-time.After(stopWait):
+		s.FailNow("tail did not end")
+		return nil
+	}
+}
+
+// An open tail with a long timeout no longer holds shutdown up: it ends with
+// UNAVAILABLE and the stop is graceful, well before the limit. GracefulStop
+// used to wait for it until its own timeout, up to 24h.
+func (s *StopSuite) TestStopEndsTails() {
+	str := newStopStream(0)
+	grpcServer, apiServer, client := s.serve(str)
+
+	tail, err := client.ReadOffset(context.Background(), &stratusv1.ReadOffsetRequest{
+		StartId: 1, MaxRecords: 1 << 40, Timeout: durationpb.New(tailTimeout),
+	})
+	s.Require().NoError(err)
+	s.waitFor(str.watching, "tail")
+
+	started := time.Now()
+	forced := stopGRPC(grpcServer, apiServer, stopWait)
+	elapsed := time.Since(started)
+
+	s.False(forced)
+	s.Less(elapsed, stopWait)
+	s.Equal(codes.Unavailable, status.Code(s.receiveErr(tail)))
+}
+
+// A unary RPC in progress when shutdown starts finishes normally if it does so
+// within the limit, and is canceled by a forced stop at the limit otherwise.
+// Either way its handler has returned when the stop does, so the stream and
+// WAL never close under it.
+func (s *StopSuite) TestStopUnaryInProgress() {
+	const limit = 300 * time.Millisecond
+
+	tests := []struct {
+		name           string
+		addDelay       time.Duration
+		expectedForced bool
+		expectedCode   codes.Code
+	}{
+		{name: "finishes within the limit", addDelay: 50 * time.Millisecond, expectedCode: codes.OK},
+		{name: "outlasts the limit", addDelay: -1, expectedForced: true, expectedCode: codes.Unavailable},
+	}
+
+	for _, tc := range tests {
+		s.Run(tc.name, func() {
+			str := newStopStream(tc.addDelay)
+			grpcServer, apiServer, client := s.serve(str)
+
+			addErr := make(chan error, 1)
+			go func() {
+				_, err := client.Add(context.Background(), &stratusv1.AddRequest{
+					Records: []*stratusv1.InputRecord{{DedupKey: 1, RawData: []byte("v")}},
+				})
+				addErr <- err
+			}()
+			s.waitFor(str.adding, "add")
+
+			started := time.Now()
+			actualForced := stopGRPC(grpcServer, apiServer, limit)
+			elapsed := time.Since(started)
+
+			s.Equal(tc.expectedForced, actualForced)
+			select {
+			case <-str.added:
+			default:
+				s.Fail("stop returned before the Add handler did")
+			}
+			if tc.expectedForced {
+				s.GreaterOrEqual(elapsed, limit)
+			}
+			s.Less(elapsed, stopWait)
+
+			select {
+			case err := <-addErr:
+				s.Equal(tc.expectedCode, status.Code(err))
+			case <-time.After(stopWait):
+				s.Fail("add did not end")
+			}
+		})
+	}
+}
+
+// The cache loop stops only after gRPC has stopped, so an Add in progress
+// finishes first: it waits for the loop to cache its records. The loop used to
+// stop at the signal, leaving such an Add waiting until its own deadline.
+func (s *StopSuite) TestStopServingStopsCacheLast() {
+	str := newStopStream(50 * time.Millisecond)
+	grpcServer, apiServer, client := s.serve(str)
+
+	addErr := make(chan error, 1)
+	go func() {
+		_, err := client.Add(context.Background(), &stratusv1.AddRequest{
+			Records: []*stratusv1.InputRecord{{DedupKey: 1, RawData: []byte("v")}},
+		})
+		addErr <- err
+	}()
+	s.waitFor(str.adding, "add")
+
+	addDoneAtCacheStop := false
+	forced := stopServing(grpcServer, apiServer, stopWait, func() {
+		select {
+		case <-str.added:
+			addDoneAtCacheStop = true
+		default:
+		}
+	})
+
+	s.False(forced)
+	s.True(addDoneAtCacheStop)
+	s.NoError(<-addErr)
+}
+
+// A signal is a normal stop: shutdown stops serving and the cache loop and
+// returns nil. It used to return the signal context's error, which run logged
+// as "app error: context canceled" on every shutdown.
+func (s *StopSuite) TestShutdownReturnsNil() {
+	str := newStopStream(0)
+	grpcServer, apiServer, _ := s.serve(str)
+	quiet := logger.New(logger.Config{Level: logger.ErrorLevel, Format: logger.TextFormat})
+
+	cacheStopped := false
+	actual := shutdown(context.Canceled, quiet, nil, grpcServer, apiServer, stopWait, func() { cacheStopped = true })
+
+	s.NoError(actual)
+	s.True(cacheStopped)
+}
+
+// floodStream always has another large record to read, so a tail whose client
+// does not read fills the flow-control window and blocks in Send. reads counts
+// its reads.
+type floodStream struct {
+	server.Stream
+	reads atomic.Int64
+}
+
+func (f *floodStream) GetBatch(_ context.Context, fromID, _ uint64, dst []*storage.Record) ([]*storage.Record, error) {
+	f.reads.Add(1)
+
+	return append(dst, &storage.Record{ID: fromID, Bytes: make([]byte, 16<<10)}), nil
+}
+
+func (f *floodStream) FirstID() uint64 { return 1 }
+
+func (f *floodStream) Watch() (wake <-chan struct{}, stop func()) {
+	return make(chan struct{}), func() {}
+}
+
+// waitStalled returns once f has not been read for stallWait, which means its
+// tail is blocked in Send, or fails after stopWait.
+func (s *StopSuite) waitStalled(f *floodStream) {
+	s.T().Helper()
+
+	const stallWait = 200 * time.Millisecond
+
+	deadline := time.Now().Add(stopWait)
+	last := f.reads.Load()
+	for time.Now().Before(deadline) {
+		time.Sleep(stallWait)
+		current := f.reads.Load()
+		if current > 0 && current == last {
+			return
+		}
+		last = current
+	}
+	s.FailNow("tail never blocked in Send")
+}
+
+// A tail blocked in Send, because its client stopped reading, cannot see the
+// shutdown signal: gRPC unblocks Send only when the stream ends. The forced
+// stop at the limit ends it, so shutdown is still bounded.
+func (s *StopSuite) TestStopEndsTailBlockedInSend() {
+	const limit = 300 * time.Millisecond
+
+	str := &floodStream{}
+	grpcServer, apiServer, client := s.serve(str)
+
+	// The client never calls Recv, so the window fills.
+	_, err := client.ReadOffset(context.Background(), &stratusv1.ReadOffsetRequest{
+		StartId: 1, MaxRecords: 1 << 40, Timeout: durationpb.New(tailTimeout),
+	})
+	s.Require().NoError(err)
+	s.waitStalled(str)
+
+	started := time.Now()
+	actual := stopGRPC(grpcServer, apiServer, limit)
+	elapsed := time.Since(started)
+
+	s.True(actual)
+	s.GreaterOrEqual(elapsed, limit)
+	s.Less(elapsed, stopWait)
+}
