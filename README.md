@@ -287,6 +287,16 @@ ch, err := c.ReadOffset(ctx, 1, 100, 30*time.Second)
 for r := range ch {
     fmt.Println(r.ID, string(r.RawData))
 }
+
+// Live tail that also reports why it ended: Err is nil after a normal end,
+// UNAVAILABLE when the server shut down.
+tail, err := c.ReadOffsetTail(ctx, 1, 100, 30*time.Second)
+for r := range tail.Records() {
+    fmt.Println(r.ID, string(r.RawData))
+}
+if err := tail.Err(); err != nil {
+    return err
+}
 ```
 
 `Dial` gives the client ownership of the connection (`Close` shuts it down); `New` wraps a

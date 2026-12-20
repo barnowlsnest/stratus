@@ -106,13 +106,7 @@ func run() error {
 	var g errgroup.Group
 	g.Go(func() error {
 		<-sysCtx.Done()
-		appLogger.Info(fmt.Sprintf("shutting down: %s", context.Cause(sysCtx).Error()))
-		stopPprof(pprofServer, appLogger)
-		if stopServing(grpcServer, apiServer, appCfg.ShutdownTimeout, streamCancel) {
-			appLogger.Warn("grpc: open RPCs did not finish in time, forced a stop",
-				logger.Field{Key: timeoutField, Value: appCfg.ShutdownTimeout.String()})
-		}
-		return sysCtx.Err()
+		return shutdown(context.Cause(sysCtx), appLogger, pprofServer, grpcServer, apiServer, appCfg.ShutdownTimeout, streamCancel)
 	})
 	g.Go(func() error {
 		return walStream.Start(streamCtx)
@@ -139,6 +133,23 @@ func run() error {
 
 	appLogger.Info("stoping the stream: ", logger.Field{Key: timeoutField, Value: stopTimeout.String()})
 	walStream.Stop(stopCtx)
+
+	return nil
+}
+
+// shutdown stops pprof, then gRPC and the cache loop (see stopServing), once
+// cause has ended the signal context. It returns nil: a signal is a normal
+// stop, and returning its context error made run log it as an app error.
+func shutdown(
+	cause error, appLogger *logger.Logger, pprofServer *http.Server,
+	grpcServer *grpc.Server, apiServer *server.Server, timeout time.Duration, stopCache func(),
+) error {
+	appLogger.Info(fmt.Sprintf("shutting down: %s", cause.Error()))
+	stopPprof(pprofServer, appLogger)
+	if stopServing(grpcServer, apiServer, timeout, stopCache) {
+		appLogger.Warn("grpc: open RPCs did not finish in time, forced a stop",
+			logger.Field{Key: timeoutField, Value: timeout.String()})
+	}
 
 	return nil
 }

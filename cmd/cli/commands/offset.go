@@ -54,7 +54,7 @@ func runOffsetFunc(client *stratusv1.Client) func(cmd *cobra.Command, args []str
 			return err
 		}
 
-		output, err := client.ReadOffset(ctx, startID, maxRecords, t)
+		tail, err := client.ReadOffsetTail(ctx, startID, maxRecords, t)
 		if err != nil {
 			return err
 		}
@@ -62,7 +62,7 @@ func runOffsetFunc(client *stratusv1.Client) func(cmd *cobra.Command, args []str
 		done := make(chan struct{})
 		go func() {
 			defer close(done)
-			for r := range output {
+			for r := range tail.Records() {
 				sharedlog.Info("record",
 					logger.Uint64Field("id", r.ID),
 					logger.StringField("data", string(r.RawData)),
@@ -78,7 +78,9 @@ func runOffsetFunc(client *stratusv1.Client) func(cmd *cobra.Command, args []str
 				return err
 			}
 
-			return nil
+			// Why the server ended the read, such as UNAVAILABLE when it shut
+			// down; nil after a normal end.
+			return tail.Err()
 		}
 	}
 }

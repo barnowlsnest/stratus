@@ -3,6 +3,7 @@ package storage
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"sync"
 	"time"
@@ -483,7 +484,7 @@ func (s *Storage) Subscribe(ctx context.Context, fromID uint64, buffer int) (rec
 		if errClose := f.Close(); errClose != nil {
 			sharedlog.Error(errClose)
 		}
-		if errFollower := f.Err(); errFollower != nil {
+		if errFollower := followerFailure(f.Err()); errFollower != nil {
 			sharedlog.Error(errFollower)
 		}
 	})
@@ -559,4 +560,15 @@ func (s *Storage) checkRange(fromID, toID uint64) error {
 	}
 
 	return nil
+}
+
+// followerFailure returns err, or nil when err is the cancellation that ends a
+// subscription when the stream stops: that is a normal stop, and logging it
+// put an ERROR line in every shutdown.
+func followerFailure(err error) error {
+	if errors.Is(err, context.Canceled) {
+		return nil
+	}
+
+	return err
 }

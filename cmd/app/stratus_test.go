@@ -3,9 +3,11 @@ package main
 import (
 	"context"
 	"net"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/barnowlsnest/go-logslib/v2/pkg/logger"
 	"github.com/stretchr/testify/suite"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
@@ -23,7 +25,7 @@ import (
 const (
 	// stopWait bounds how long a test waits for an RPC to start or end.
 	stopWait = 5 * time.Second
-	// tailTimeout is far longer than any test runs, as a real tail's can be.
+	// tailTimeout is far longer than any test runs, as a real tail's timeout can be.
 	tailTimeout = time.Hour
 	// addExit is how long a canceled Add takes to return.
 	addExit = 100 * time.Millisecond
@@ -257,4 +259,84 @@ func (s *StopSuite) TestStopServingStopsCacheLast() {
 	s.False(forced)
 	s.True(addDoneAtCacheStop)
 	s.NoError(<-addErr)
+}
+
+// A signal is a normal stop: shutdown stops serving and the cache loop and
+// returns nil. It used to return the signal context's error, which run logged
+// as "app error: context canceled" on every shutdown.
+func (s *StopSuite) TestShutdownReturnsNil() {
+	str := newStopStream(0)
+	grpcServer, apiServer, _ := s.serve(str)
+	quiet := logger.New(logger.Config{Level: logger.ErrorLevel, Format: logger.TextFormat})
+
+	cacheStopped := false
+	actual := shutdown(context.Canceled, quiet, nil, grpcServer, apiServer, stopWait, func() { cacheStopped = true })
+
+	s.NoError(actual)
+	s.True(cacheStopped)
+}
+
+// floodStream always has another large record to read, so a tail whose client
+// does not read fills the flow-control window and blocks in Send. reads counts
+// its reads.
+type floodStream struct {
+	server.Stream
+	reads atomic.Int64
+}
+
+func (f *floodStream) GetBatch(_ context.Context, fromID, _ uint64, dst []*storage.Record) ([]*storage.Record, error) {
+	f.reads.Add(1)
+
+	return append(dst, &storage.Record{ID: fromID, Bytes: make([]byte, 16<<10)}), nil
+}
+
+func (f *floodStream) FirstID() uint64 { return 1 }
+
+func (f *floodStream) Watch() (wake <-chan struct{}, stop func()) {
+	return make(chan struct{}), func() {}
+}
+
+// waitStalled returns once f has not been read for stallWait, which means its
+// tail is blocked in Send, or fails after stopWait.
+func (s *StopSuite) waitStalled(f *floodStream) {
+	s.T().Helper()
+
+	const stallWait = 200 * time.Millisecond
+
+	deadline := time.Now().Add(stopWait)
+	last := f.reads.Load()
+	for time.Now().Before(deadline) {
+		time.Sleep(stallWait)
+		current := f.reads.Load()
+		if current > 0 && current == last {
+			return
+		}
+		last = current
+	}
+	s.FailNow("tail never blocked in Send")
+}
+
+// A tail blocked in Send, because its client stopped reading, cannot see the
+// shutdown signal: gRPC unblocks Send only when the stream ends. The forced
+// stop at the limit ends it, so shutdown is still bounded.
+func (s *StopSuite) TestStopEndsTailBlockedInSend() {
+	const limit = 300 * time.Millisecond
+
+	str := &floodStream{}
+	grpcServer, apiServer, client := s.serve(str)
+
+	// The client never calls Recv, so the window fills.
+	_, err := client.ReadOffset(context.Background(), &stratusv1.ReadOffsetRequest{
+		StartId: 1, MaxRecords: 1 << 40, Timeout: durationpb.New(tailTimeout),
+	})
+	s.Require().NoError(err)
+	s.waitStalled(str)
+
+	started := time.Now()
+	actual := stopGRPC(grpcServer, apiServer, limit)
+	elapsed := time.Since(started)
+
+	s.True(actual)
+	s.GreaterOrEqual(elapsed, limit)
+	s.Less(elapsed, stopWait)
 }

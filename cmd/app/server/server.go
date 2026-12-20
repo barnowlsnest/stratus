@@ -186,6 +186,11 @@ func (s *Server) ReadOffset(req *stratusv1.ReadOffsetRequest, str grpc.ServerStr
 
 		if len(recs) > 0 {
 			out, release := borrowOutputRecords(recs)
+			// Send blocks while the client's flow-control window is full, and
+			// only the stream ending unblocks it, so a tail whose client stops
+			// reading does not see Shutdown. The forced stop at shutdown_timeout
+			// closes its connection; gRPC allows no safe earlier way out, as Send
+			// must not run after the handler returns.
 			err := str.Send(&stratusv1.ReadResponse{Records: out})
 			release()
 			if err != nil {
