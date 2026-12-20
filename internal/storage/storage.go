@@ -292,7 +292,10 @@ func (s *Storage) ReadEach(ctx context.Context, fromID, toID uint64, fn func(*Re
 }
 
 // scan passes the stored bytes of every record in [fromID, toID] to fn in ID
-// order. payload is only valid until fn returns.
+// order. payload is only valid until fn returns. The reader's Next returns
+// false on a corrupt record and reports it only through Err, so the error is
+// checked once the loop ends; scan stops right after toID, so a corrupt record
+// past the range never fails a read that did not ask for it.
 func (s *Storage) scan(ctx context.Context, fromID, toID uint64, fn func(lsn uint64, payload []byte) error) error {
 	reader, err := s.wal.NewReader(fromID)
 	if err != nil {
@@ -307,21 +310,21 @@ func (s *Storage) scan(ctx context.Context, fromID, toID uint64, fn func(lsn uin
 		default:
 		}
 
-		entry, err := reader.Entry(), reader.Err()
-		if err != nil {
-			return err
-		}
-
+		entry := reader.Entry()
 		if entry.LSN > toID {
-			break
+			return nil
 		}
 
 		if err := fn(entry.LSN, entry.Payload); err != nil {
 			return err
 		}
+
+		if entry.LSN == toID {
+			return nil
+		}
 	}
 
-	return nil
+	return reader.Err()
 }
 
 // decode turns stored bytes into a record whose Bytes share payload's memory,

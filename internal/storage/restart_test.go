@@ -1,7 +1,11 @@
 package storage_test
 
 import (
+	"bytes"
 	"context"
+	"fmt"
+	"os"
+	"path/filepath"
 	"time"
 
 	"github.com/barnowlsnest/go-wallib/pkg/wal"
@@ -242,4 +246,106 @@ func (s *StorageSuite) newRecordsWithKeys(keys ...uint64) []*storage.Record {
 	}
 
 	return records
+}
+
+// corruptRecord flips one byte of the stored payload body in dir's segment
+// files, so the WAL's checksum no longer matches when the record is read.
+func (s *StorageSuite) corruptRecord(dir string, body []byte) {
+	s.T().Helper()
+
+	paths, err := filepath.Glob(filepath.Join(dir, "*.wal"))
+	s.Require().NoError(err)
+
+	for _, path := range paths {
+		data, err := os.ReadFile(filepath.Clean(path))
+		s.Require().NoError(err)
+
+		at := bytes.Index(data, body)
+		if at < 0 {
+			continue
+		}
+
+		data[at] ^= 0xFF
+		s.Require().NoError(os.WriteFile(path, data, 0o600))
+
+		return
+	}
+
+	s.Fail("record body not found in any segment")
+}
+
+// A corrupt record fails every read that covers it, including the dedup key
+// reload at startup, instead of cutting the read short; a read that ends
+// before it still succeeds.
+func (s *StorageSuite) TestCorruptRecordFailsRead() {
+	dir := s.T().TempDir()
+	w, _, err := wal.Open(dir)
+	s.Require().NoError(err)
+	s.T().Cleanup(func() { _ = w.Close() })
+
+	st, err := storage.New(context.Background(),
+		storage.WithWAL(w), storage.WithDir(dir), storage.WithDeduplicator(dedup.New(time.Minute)))
+	s.Require().NoError(err)
+
+	records := make([]*storage.Record, 0, 5)
+	for key := uint64(1); key <= 5; key++ {
+		records = append(records, &storage.Record{DedupKey: key, Bytes: fmt.Appendf(nil, "corrupt-test-%d", key)})
+	}
+	_, err = st.Write(context.Background(), records)
+	s.Require().NoError(err)
+
+	s.corruptRecord(dir, []byte("corrupt-test-3"))
+
+	tests := []struct {
+		expectedErr   error
+		name          string
+		action        func() (int, error)
+		expectedCount int
+	}{
+		{
+			name:        "read over it",
+			expectedErr: wal.ErrCorrupt,
+			action: func() (int, error) {
+				count := 0
+				err := st.ReadEach(context.Background(), 1, 5, func(*storage.Record) error { count++; return nil })
+
+				return count, err
+			},
+			expectedCount: 2,
+		},
+		{
+			name: "read ending just before it",
+			action: func() (int, error) {
+				count := 0
+				err := st.ReadEach(context.Background(), 1, 2, func(*storage.Record) error { count++; return nil })
+
+				return count, err
+			},
+			expectedCount: 2,
+		},
+		{
+			name:        "startup inside the window",
+			expectedErr: wal.ErrCorrupt,
+			action: func() (int, error) {
+				_, err := storage.New(context.Background(),
+					storage.WithWAL(w), storage.WithDir(dir), storage.WithDeduplicator(dedup.New(time.Minute)))
+
+				return 0, err
+			},
+		},
+	}
+
+	for _, tc := range tests {
+		s.Run(tc.name, func() {
+			actualCount, actual := tc.action()
+			s.Equal(tc.expectedCount, actualCount)
+			if tc.expectedErr == nil {
+				s.Require().NoError(actual)
+
+				return
+			}
+
+			s.Require().ErrorIs(actual, tc.expectedErr)
+		})
+	}
 }
