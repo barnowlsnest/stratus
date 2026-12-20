@@ -291,6 +291,9 @@ for r := range ch {
 // Live tail that also reports why it ended: Err is nil after a normal end,
 // UNAVAILABLE when the server shut down.
 tail, err := c.ReadOffsetTail(ctx, 1, 100, 30*time.Second)
+if err != nil {
+    return err
+}
 for r := range tail.Records() {
     fmt.Println(r.ID, string(r.RawData))
 }
