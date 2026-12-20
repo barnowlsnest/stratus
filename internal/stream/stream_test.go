@@ -86,11 +86,13 @@ type startConfig struct {
 func (s *StreamSuite) startWith(cfg startConfig) *started {
 	s.T().Helper()
 
-	w, _, err := wal.Open(s.T().TempDir())
+	dir := s.T().TempDir()
+	w, _, err := wal.Open(dir)
 	s.Require().NoError(err)
 
-	st, err := storage.New(
+	st, err := storage.New(context.Background(),
 		storage.WithWAL(w),
+		storage.WithDir(dir),
 		storage.WithDeduplicator(dedup.New(0)),
 		storage.WithMaxReadBatchSize(cfg.maxReadBatch),
 	)

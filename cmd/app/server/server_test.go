@@ -96,10 +96,15 @@ func (s *ServerSuite) startServer() (*stream.Stream, *stratusv1.Client) {
 func (s *ServerSuite) startServerWith(opts ...storage.Option) (*stream.Stream, *stratusv1.Client) {
 	s.T().Helper()
 
-	w, _, err := wal.Open(s.T().TempDir())
+	dir := s.T().TempDir()
+	w, _, err := wal.Open(dir)
 	s.Require().NoError(err)
 
-	st, err := storage.New(append([]storage.Option{storage.WithWAL(w), storage.WithDeduplicator(dedup.New(0))}, opts...)...)
+	st, err := storage.New(context.Background(), append([]storage.Option{
+		storage.WithWAL(w),
+		storage.WithDir(dir),
+		storage.WithDeduplicator(dedup.New(0)),
+	}, opts...)...)
 	s.Require().NoError(err)
 
 	str, err := stream.New(

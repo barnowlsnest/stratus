@@ -12,4 +12,6 @@ var (
 	ErrEmptyDedupKey      = errors.New("storage: empty dedup key")
 	ErrEmptyRecord        = errors.New("storage: empty record")
 	ErrTooLongRangeToRead = errors.New("storage: requested range exceeds max read size")
+	ErrBadRecordHeader    = errors.New("storage: record header can't be decoded")
+	ErrBadFormatFile      = errors.New("storage: format file can't be decoded")
 )

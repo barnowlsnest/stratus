@@ -24,9 +24,15 @@ func (s *HookSuite) TestAbortForgetsOnlyKeptKeys() {
 	s.Require().NoError(dup.Try(1))
 
 	hook := &dedupHook{
-		dup:      dup,
-		keys:     []uint64{1, 2, 2, 3},
-		payloads: [][]byte{[]byte("a"), []byte("bb"), []byte("bb"), []byte("ccc")},
+		dup:   dup,
+		clock: &writeClock{now: time.Now},
+		keys:  []uint64{1, 2, 2, 3},
+		payloads: [][]byte{
+			encodeRecord(1, []byte("a")),
+			encodeRecord(2, []byte("bb")),
+			encodeRecord(2, []byte("bb")),
+			encodeRecord(3, []byte("ccc")),
+		},
 	}
 
 	actualKeep := hook.Prepare()

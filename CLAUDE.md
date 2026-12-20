@@ -81,6 +81,11 @@ Boundary rules, so they stay in one place:
 - Dedup keys are remembered only through the `wal.AppendHook` that `Storage.Write` passes to
   `AppendBatchWithHook`: checked on the WAL writer goroutine after the whole batch is validated, and
   forgotten on `Abort`, so a failed or cancelled `Add` can be retried with the same keys.
+  Each WAL record is a 17-byte header (version, dedup key, write time) plus the payload
+  (`internal/storage/format.go`); records up to the ID in `WAL_DIR/stratus.format` predate it and
+  are bare payloads. `storage.New` restores the keys of records written within `dedup_window`,
+  found by binary search on write times, which is exact only because `writeClock` never hands
+  out a time earlier than the last stored one (wall clock, monotonic reading dropped).
 - `Delete` = `wal.TruncateContext` + `wal.CutOffsetContext`, so removal is exact and the record at
   `end_id` stays as the new first record; `Stream.Del` then evicts the deleted IDs from the LRU.
 - `ReadOffset` stops when `nextID >= start + max_records - 1`, so a `max_records` of 1 sends nothing
