@@ -34,7 +34,8 @@ const (
 	stopTimeout  = 5 * time.Second
 	startTimeout = 30 * time.Second
 
-	addrField = "addr"
+	addrField    = "addr"
+	timeoutField = "timeout"
 
 	pprofReadHeaderTimeout = 5 * time.Second
 	// pprofWriteTimeout must outlast the longest ?seconds= a CPU profile or trace asks for.
@@ -91,20 +92,30 @@ func run() error {
 		return err
 	}
 
-	stratusv1.RegisterStreamServiceServer(grpcServer, server.New(walStream))
+	apiServer := server.New(walStream)
+	stratusv1.RegisterStreamServiceServer(grpcServer, apiServer)
 
 	pprofServer := startPprof(appCfg, appLogger)
+
+	// The cache loop has its own context, canceled only once gRPC has stopped:
+	// an Add in progress waits for the loop to cache its records, so stopping
+	// the loop at the signal left it waiting until its own deadline.
+	streamCtx, streamCancel := context.WithCancel(mainCtx)
+	defer streamCancel()
 
 	var g errgroup.Group
 	g.Go(func() error {
 		<-sysCtx.Done()
 		appLogger.Info(fmt.Sprintf("shutting down: %s", context.Cause(sysCtx).Error()))
 		stopPprof(pprofServer, appLogger)
-		grpcServer.GracefulStop()
+		if stopServing(grpcServer, apiServer, appCfg.ShutdownTimeout, streamCancel) {
+			appLogger.Warn("grpc: open RPCs did not finish in time, forced a stop",
+				logger.Field{Key: timeoutField, Value: appCfg.ShutdownTimeout.String()})
+		}
 		return sysCtx.Err()
 	})
 	g.Go(func() error {
-		return walStream.Start(sysCtx)
+		return walStream.Start(streamCtx)
 	})
 
 	if err := walStream.WaitForStart(sysCtx, startTimeout); err != nil {
@@ -126,10 +137,48 @@ func run() error {
 	stopCtx, stopCancel := context.WithTimeout(context.Background(), stopTimeout)
 	defer stopCancel()
 
-	appLogger.Info("stoping the stream: ", logger.Field{Key: "timeout", Value: stopTimeout.String()})
+	appLogger.Info("stoping the stream: ", logger.Field{Key: timeoutField, Value: stopTimeout.String()})
 	walStream.Stop(stopCtx)
 
 	return nil
+}
+
+// stopServing stops gRPC (see stopGRPC), then the stream's cache loop through
+// stopCache. The loop stops last because an Add in progress waits for it to
+// cache its records. It reports whether the gRPC stop was forced.
+func stopServing(grpcServer *grpc.Server, apiServer *server.Server, timeout time.Duration, stopCache func()) (forced bool) {
+	forced = stopGRPC(grpcServer, apiServer, timeout)
+	stopCache()
+
+	return forced
+}
+
+// stopGRPC ends the ReadOffset tails, then waits up to timeout for the other
+// open RPCs to finish before forcing a stop. It reports whether it forced one.
+// A forced stop cancels the RPCs left and waits for their handlers to return,
+// so the stream and WAL never close under one. That wait is bounded: every
+// handler returns once canceled, except for a WAL write or cut the writer has
+// already accepted, which runs to completion.
+func stopGRPC(grpcServer *grpc.Server, apiServer *server.Server, timeout time.Duration) (forced bool) {
+	apiServer.Shutdown()
+
+	done := make(chan struct{})
+	go func() {
+		grpcServer.GracefulStop()
+		close(done)
+	}()
+
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
+
+	select {
+	case <-done:
+		return false
+	case <-timer.C:
+		grpcServer.Stop()
+		<-done
+		return true
+	}
 }
 
 func newLogger(cfg *config.Config) (*logger.Logger, error) {

@@ -43,8 +43,12 @@ internal/dedup   time-windowed dedup-key set
 ```
 
 `cmd/app/stratus.go` wires them bottom-up (wal → storage+dedup → stream+lru → grpc server) and runs
-three errgroup goroutines: signal handling, `stream.Start`, and `grpc.Serve`. When `pprof_addr` is set,
-`startPprof` also serves `net/http/pprof` on its own mux and plain HTTP listener, outside the errgroup
+three errgroup goroutines: signal handling, `stream.Start`, and `grpc.Serve`. On a signal, `stopServing`
+calls `Server.Shutdown`, which ends every `ReadOffset` tail with `UNAVAILABLE` (`server.ErrShuttingDown`),
+then `GracefulStop` for unary RPCs, forced to `Stop` after `shutdown_timeout` (default 30s), which still waits for handlers to return
+(each returns once canceled). Only then does
+it cancel `stream.Start`'s own context: an `Add` in progress waits for the cache loop to cache its records.
+When `pprof_addr` is set, `startPprof` also serves `net/http/pprof` on its own mux and plain HTTP listener, outside the errgroup
 and without auth or TLS: a pprof listen or serve error is only logged so streaming continues, and the
 signal goroutine shuts it down before `GracefulStop`. `pprof_block_rate`/`pprof_mutex_fraction`
 (default 0) are passed straight to `runtime.SetBlockProfileRate`/`SetMutexProfileFraction`.

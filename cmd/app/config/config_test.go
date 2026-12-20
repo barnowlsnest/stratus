@@ -16,24 +16,30 @@ func TestConfigSuite(t *testing.T) {
 }
 
 func (s *ConfigSuite) TestValidate() {
+	const shutdown = 30 * time.Second
+
 	cases := []struct {
 		name     string
 		cfg      Config
 		expected error
 	}{
-		{name: "no host, no token, no tls", cfg: Config{}},
-		{name: "loopback, no token, no tls", cfg: Config{Host: "127.0.0.1"}},
-		{name: "all interfaces, no token, no tls", cfg: Config{Host: "0.0.0.0"}},
-		{name: "all interfaces, with token, no tls", cfg: Config{Host: "0.0.0.0", AuthToken: "t"}},
+		{name: "no host, no token, no tls", cfg: Config{ShutdownTimeout: shutdown}},
+		{name: "loopback, no token, no tls", cfg: Config{Host: "127.0.0.1", ShutdownTimeout: shutdown}},
+		{name: "all interfaces, no token, no tls", cfg: Config{Host: "0.0.0.0", ShutdownTimeout: shutdown}},
+		{name: "all interfaces, with token, no tls", cfg: Config{Host: "0.0.0.0", AuthToken: "t", ShutdownTimeout: shutdown}},
 		{
 			name: "all interfaces, with token and tls",
 			cfg: Config{
 				Host: "0.0.0.0", AuthToken: "t",
 				TLSCertFile: "c.pem", TLSKeyFile: "k.pem",
+				ShutdownTimeout: shutdown,
 			},
 		},
-		{name: "cert without key", cfg: Config{TLSCertFile: "c.pem"}, expected: ErrIncompleteTLS},
-		{name: "key without cert", cfg: Config{TLSKeyFile: "k.pem"}, expected: ErrIncompleteTLS},
+		{name: "cert without key", cfg: Config{TLSCertFile: "c.pem", ShutdownTimeout: shutdown}, expected: ErrIncompleteTLS},
+		{name: "key without cert", cfg: Config{TLSKeyFile: "k.pem", ShutdownTimeout: shutdown}, expected: ErrIncompleteTLS},
+		{name: "shutdown timeout unset", cfg: Config{}, expected: ErrInvalidShutdownTimeout},
+		{name: "shutdown timeout negative", cfg: Config{ShutdownTimeout: -time.Second}, expected: ErrInvalidShutdownTimeout},
+		{name: "shutdown timeout set", cfg: Config{ShutdownTimeout: time.Nanosecond}},
 	}
 
 	for i := range cases {
