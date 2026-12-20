@@ -103,10 +103,19 @@ func run() error {
 	streamCtx, streamCancel := context.WithCancel(mainCtx)
 	defer streamCancel()
 
+	stop := stopArgs{
+		log:       appLogger,
+		pprof:     pprofServer,
+		grpc:      grpcServer,
+		api:       apiServer,
+		timeout:   appCfg.ShutdownTimeout,
+		stopCache: streamCancel,
+	}
+
 	var g errgroup.Group
 	g.Go(func() error {
 		<-sysCtx.Done()
-		return shutdown(context.Cause(sysCtx), appLogger, pprofServer, grpcServer, apiServer, appCfg.ShutdownTimeout, streamCancel)
+		return shutdown(context.Cause(sysCtx), stop)
 	})
 	g.Go(func() error {
 		return walStream.Start(streamCtx)
@@ -137,18 +146,27 @@ func run() error {
 	return nil
 }
 
+// stopArgs is what shutdown stops: the pprof server (nil when disabled), the
+// gRPC server and its API server, bounded by timeout, and then the stream's
+// cache loop through stopCache.
+type stopArgs struct {
+	log       *logger.Logger
+	pprof     *http.Server
+	grpc      *grpc.Server
+	api       *server.Server
+	timeout   time.Duration
+	stopCache func()
+}
+
 // shutdown stops pprof, then gRPC and the cache loop (see stopServing), once
 // cause has ended the signal context. It returns nil: a signal is a normal
 // stop, and returning its context error made run log it as an app error.
-func shutdown(
-	cause error, appLogger *logger.Logger, pprofServer *http.Server,
-	grpcServer *grpc.Server, apiServer *server.Server, timeout time.Duration, stopCache func(),
-) error {
-	appLogger.Info(fmt.Sprintf("shutting down: %s", cause.Error()))
-	stopPprof(pprofServer, appLogger)
-	if stopServing(grpcServer, apiServer, timeout, stopCache) {
-		appLogger.Warn("grpc: open RPCs did not finish in time, forced a stop",
-			logger.Field{Key: timeoutField, Value: timeout.String()})
+func shutdown(cause error, a stopArgs) error {
+	a.log.Info(fmt.Sprintf("shutting down: %s", cause.Error()))
+	stopPprof(a.pprof, a.log)
+	if stopServing(a) {
+		a.log.Warn("grpc: open RPCs did not finish in time, forced a stop",
+			logger.Field{Key: timeoutField, Value: a.timeout.String()})
 	}
 
 	return nil
@@ -157,9 +175,9 @@ func shutdown(
 // stopServing stops gRPC (see stopGRPC), then the stream's cache loop through
 // stopCache. The loop stops last because an Add in progress waits for it to
 // cache its records. It reports whether the gRPC stop was forced.
-func stopServing(grpcServer *grpc.Server, apiServer *server.Server, timeout time.Duration, stopCache func()) (forced bool) {
-	forced = stopGRPC(grpcServer, apiServer, timeout)
-	stopCache()
+func stopServing(a stopArgs) (forced bool) {
+	forced = stopGRPC(a)
+	a.stopCache()
 
 	return forced
 }
@@ -170,23 +188,23 @@ func stopServing(grpcServer *grpc.Server, apiServer *server.Server, timeout time
 // so the stream and WAL never close under one. That wait is bounded: every
 // handler returns once canceled, except for a WAL write or cut the writer has
 // already accepted, which runs to completion.
-func stopGRPC(grpcServer *grpc.Server, apiServer *server.Server, timeout time.Duration) (forced bool) {
-	apiServer.Shutdown()
+func stopGRPC(a stopArgs) (forced bool) {
+	a.api.Shutdown()
 
 	done := make(chan struct{})
 	go func() {
-		grpcServer.GracefulStop()
+		a.grpc.GracefulStop()
 		close(done)
 	}()
 
-	timer := time.NewTimer(timeout)
+	timer := time.NewTimer(a.timeout)
 	defer timer.Stop()
 
 	select {
 	case <-done:
 		return false
 	case <-timer.C:
-		grpcServer.Stop()
+		a.grpc.Stop()
 		<-done
 		return true
 	}
