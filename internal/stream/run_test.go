@@ -60,7 +60,8 @@ func (s *EndFeedSuite) TestLateStopOfOldRun() {
 
 			str.finishStop(late)
 
-			s.ErrorIs(s.claimErr(str), tc.expected)
+			actual := s.claimErr(str)
+			s.ErrorIs(actual, tc.expected)
 		})
 	}
 }
@@ -89,7 +90,10 @@ func (s *EndFeedSuite) TestStopChecksAndCapturesInOneStep() {
 				str.Stop(context.Background())
 				close(stopped)
 			}()
-			s.Require().Eventually(func() bool { return blockedOnLock("(*Stream).Stop(") }, feedTimeout, time.Millisecond)
+			if !s.Eventually(func() bool { return blockedOnLock("(*Stream).Stop(") }, feedTimeout, time.Millisecond) {
+				str.mu.Unlock()
+				s.FailNow("Stop never blocked on mu")
+			}
 
 			// Run A ended and was stopped; run B is claimed, as claim does.
 			a.cancel()
@@ -111,7 +115,8 @@ func (s *EndFeedSuite) TestStopChecksAndCapturesInOneStep() {
 			}
 			s.wait(stopped)
 
-			s.Equal(tc.expectedCanceled, bCtx.Err() != nil)
+			actualCanceled := bCtx.Err() != nil
+			s.Equal(tc.expectedCanceled, actualCanceled)
 		})
 	}
 }
@@ -160,6 +165,101 @@ func (s *EndFeedSuite) TestAddReturnsWhenFeedEndsDuringStop() {
 			}
 
 			close(a.done)
+			s.wait(stopped)
+		})
+	}
+}
+
+// WaitForStart returns nil only while the stream is started. Once the run's
+// feed has ended it returns the run's end error, even while a Stop still waits
+// for that Start; a start channel from a run a Stop has since made idle sends
+// it back to wait for the next Start.
+func (s *EndFeedSuite) TestStartOutcome() {
+	tests := []struct {
+		name         string
+		setup        func(str *Stream, r *run) (fired <-chan struct{})
+		expectedDone bool
+		expectedErr  error
+	}{
+		{
+			name:         "started",
+			setup:        func(str *Stream, _ *run) <-chan struct{} { return str.startedChan },
+			expectedDone: true,
+			expectedErr:  nil,
+		},
+		{
+			name: "feed ended while a Stop waits",
+			setup: func(str *Stream, r *run) <-chan struct{} {
+				r.stoppers++
+				_ = str.endFeed(r, nil)
+				return str.startedChan
+			},
+			expectedDone: true,
+			expectedErr:  ErrStopped,
+		},
+		{
+			name: "feed failed",
+			setup: func(str *Stream, r *run) <-chan struct{} {
+				_ = str.endFeed(r, errors.New("disk"))
+				return str.startedChan
+			},
+			expectedDone: true,
+			expectedErr:  ErrFeedStopped,
+		},
+		{
+			name: "channel of a run a Stop made idle",
+			setup: func(str *Stream, r *run) <-chan struct{} {
+				fired := str.startedChan
+				r.stoppers++
+				_ = str.endFeed(r, nil)
+				close(r.done)
+				str.finishStop(r)
+				return fired
+			},
+			expectedDone: false,
+			expectedErr:  nil,
+		},
+	}
+
+	for _, tc := range tests {
+		s.Run(tc.name, func() {
+			str := s.newRunning()
+			fired := tc.setup(str, str.run)
+
+			actualDone, actualErr := str.startOutcome(fired)
+
+			s.Equal(tc.expectedDone, actualDone)
+			if tc.expectedErr == nil {
+				s.NoError(actualErr)
+				return
+			}
+			s.ErrorIs(actualErr, tc.expectedErr)
+		})
+	}
+}
+
+// While a Stop waits for a Start whose feed has ended, WaitForStart returns
+// ErrStopped instead of nil, so a caller does not take a stopping stream for a
+// started one.
+func (s *EndFeedSuite) TestWaitForStartWhileStopping() {
+	tests := []struct {
+		name     string
+		expected error
+	}{
+		{name: "feed ended, Stop waiting", expected: ErrStopped},
+	}
+
+	for _, tc := range tests {
+		s.Run(tc.name, func() {
+			str := s.newRunning()
+			r := str.run
+			stopped := s.stopAsync(context.Background(), str, 1)
+			_ = str.endFeed(r, nil)
+
+			actual := str.WaitForStart(context.Background(), feedTimeout)
+
+			s.ErrorIs(actual, tc.expected)
+			close(r.done)
 			s.wait(stopped)
 		})
 	}

@@ -29,8 +29,10 @@ const (
 	// stateRunning is claimed when Start begins and held until Stop finishes
 	// or the feed ends on its own.
 	stateRunning
-	// stateEnded is a Stream whose feed ended without Stop. It cannot start
-	// again; Start and WaitForStart return endErr.
+	// stateEnded is a Stream whose feed ended without a Stop that saw its
+	// Start return: the feed failed, its context was canceled, or every Stop
+	// waiting for it gave up. It cannot start again; Start and WaitForStart
+	// return the run's endErr.
 	stateEnded
 )
 
@@ -199,8 +201,8 @@ func (s *Stream) DataReady() <-chan struct{} {
 
 // Start loads the cache, then caches every new record until the feed ends. It
 // returns ErrAlreadyStarted while another Start runs, and once the feed has
-// ended without Stop it returns ErrStopped, or ErrFeedStopped if the feed
-// failed: such a Stream cannot start again.
+// ended without a Stop that saw it return it returns ErrStopped, or
+// ErrFeedStopped if the feed failed: such a Stream cannot start again.
 func (s *Stream) Start(ctx context.Context) error {
 	runCtx, r, err := s.claim(ctx)
 	if err != nil {
@@ -370,17 +372,43 @@ func (s *Stream) finishStop(r *run) {
 	}
 }
 
-// WaitForStart waits up to timeout for Start to begin caching new records. On a
-// Stream whose feed has ended it returns the error a new Start would.
+// WaitForStart waits up to timeout for Start to begin caching new records, and
+// returns nil only while the stream is started, so a Stop right after it always
+// stops the run. Once the run's feed has ended it returns the run's end error:
+// ErrStopped or ErrFeedStopped, also while a Stop still waits for that Start.
 func (s *Stream) WaitForStart(ctx context.Context, timeout time.Duration) error {
 	tCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
-	select {
-	case <-tCtx.Done():
-		return tCtx.Err()
-	case <-s.startedSignal():
-		return s.endedErr()
+	for {
+		fired := s.startedSignal()
+		select {
+		case <-tCtx.Done():
+			return tCtx.Err()
+		case <-fired:
+		}
+
+		if done, err := s.startOutcome(fired); done {
+			return err
+		}
+	}
+}
+
+// startOutcome is what WaitForStart returns once the start channel fired has
+// closed: nil while the stream is started, or the run's end error once its
+// feed has ended. done is false when fired belonged to a run that a Stop has
+// since made idle: WaitForStart then waits for the next Start.
+func (s *Stream) startOutcome(fired <-chan struct{}) (done bool, err error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+
+	switch {
+	case fired != s.startedChan:
+		return false, nil
+	case s.startedLocked():
+		return true, nil
+	default:
+		return true, s.run.endErr
 	}
 }
 
@@ -392,18 +420,6 @@ func isClosed(ch <-chan struct{}) bool {
 	default:
 		return false
 	}
-}
-
-// endedErr is the error of a Stream whose feed has ended, or nil.
-func (s *Stream) endedErr() error {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-
-	if s.state == stateEnded {
-		return s.run.endErr
-	}
-
-	return nil
 }
 
 // IsStarted reports whether a run is caching new records.

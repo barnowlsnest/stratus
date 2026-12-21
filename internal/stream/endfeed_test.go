@@ -336,9 +336,11 @@ func (s *EndFeedSuite) TestStartedFollowsStartSignal() {
 		s.Run(tc.name, func() {
 			str, startErr := s.startHeldBeforeSignal(tc.buffer)
 
-			s.Require().Eventually(func() bool { return blockedOnLock("(*Stream).Start(") }, feedTimeout, time.Millisecond)
-			s.False(str.startedLocked(), "started before the start channel closed")
+			blocked := s.Eventually(func() bool { return blockedOnLock("(*Stream).Start(") }, feedTimeout, time.Millisecond)
+			actualStarted := str.startedLocked()
 			str.mu.Unlock()
+			s.Require().True(blocked, "Start never blocked on mu")
+			s.False(actualStarted, "started before the start channel closed")
 
 			s.Require().NoError(str.WaitForStart(context.Background(), feedTimeout))
 			s.True(str.IsStarted())

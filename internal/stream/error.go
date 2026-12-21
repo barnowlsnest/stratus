@@ -12,7 +12,8 @@ var (
 	// ErrFeedStopped means the live feed that caches new records failed: new
 	// records are written but never become readable until a restart.
 	ErrFeedStopped = errors.New("stream: live feed stopped")
-	// ErrStopped means the live feed ended because its context was canceled
-	// without Stop: the Stream cannot start again.
+	// ErrStopped means the live feed ended without a Stop that saw Start
+	// return: its context was canceled, or every Stop waiting gave up. The
+	// Stream cannot start again.
 	ErrStopped = errors.New("stream: stopped")
 )
