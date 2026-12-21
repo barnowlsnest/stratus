@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"net"
 	"sync/atomic"
 	"testing"
@@ -341,4 +342,34 @@ func (s *StopSuite) TestStopEndsTailBlockedInSend() {
 	s.True(actual)
 	s.GreaterOrEqual(elapsed, limit)
 	s.Less(elapsed, stopWait)
+}
+
+// A cache loop that fails shuts the server down with its error as the cause,
+// and run returns that error; one that stops normally cancels nothing.
+func (s *StopSuite) TestRunStreamCancelsOnFailure() {
+	failure := errors.New("feed failed")
+	tests := []struct {
+		name     string
+		startErr error
+	}{
+		{name: "feed failed", startErr: failure},
+		{name: "stopped", startErr: nil},
+	}
+
+	for _, tc := range tests {
+		s.Run(tc.name, func() {
+			ctx, cancel := context.WithCancelCause(context.Background())
+			defer cancel(nil)
+
+			actual := runStream(context.Background(), func(context.Context) error { return tc.startErr }, cancel)
+
+			if tc.startErr == nil {
+				s.NoError(actual)
+				s.NoError(ctx.Err())
+				return
+			}
+			s.ErrorIs(actual, tc.startErr)
+			s.ErrorIs(context.Cause(ctx), tc.startErr)
+		})
+	}
 }

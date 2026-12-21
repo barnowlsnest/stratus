@@ -453,32 +453,59 @@ func (s *Storage) Del(ctx context.Context, upToID uint64) error {
 	return s.wal.CutOffsetContext(ctx, upToID)
 }
 
-func (s *Storage) Subscribe(ctx context.Context, fromID uint64, buffer int) (records <-chan *Record, err error) {
+// Subscription is a live feed of the records appended to the WAL.
+type Subscription struct {
+	records chan *Record
+	err     error
+}
+
+// Records returns the feed. It is closed once the feed ends.
+func (sub *Subscription) Records() <-chan *Record {
+	return sub.records
+}
+
+// Err reports why the feed ended: a record that cannot be decoded or a follower
+// error. It is nil when the subscription's context was canceled, which is a
+// normal stop. Call it only after Records is closed.
+func (sub *Subscription) Err() error {
+	return sub.err
+}
+
+func (s *Storage) Subscribe(ctx context.Context, fromID uint64, buffer int) (*Subscription, error) {
 	if buffer <= 0 {
 		buffer = 1
 	}
 
 	f, err := s.wal.Follower(fromID, wal.WithFollow())
 	if err != nil {
-		closedCh := make(chan *Record)
-		close(closedCh)
-		return closedCh, err
+		return nil, err
 	}
 
-	recordsCh := make(chan *Record, buffer)
+	sub := &Subscription{records: make(chan *Record, buffer)}
 	s.subsWG.Go(func() {
-		defer close(recordsCh)
+		// Err is set before the channel closes, so a reader that saw it closed
+		// sees the error.
+		defer close(sub.records)
 		// Records already hands out a fresh copy of each payload, and ranging
 		// over it directly avoids RecordsChan's extra goroutine and channel hop.
 		for lsn, payload := range f.Records(ctx) {
 			r, _, err := s.decode(lsn, payload)
 			if err != nil {
 				sharedlog.Error(err)
+				sub.err = err
 
 				break
 			}
 
-			recordsCh <- r
+			// A full channel nobody reads must not keep the feed alive past ctx:
+			// stopping it by canceling ctx is a normal stop, so Err stays nil.
+			select {
+			case sub.records <- r:
+				continue
+			case <-ctx.Done():
+			}
+
+			break
 		}
 
 		if errClose := f.Close(); errClose != nil {
@@ -486,10 +513,13 @@ func (s *Storage) Subscribe(ctx context.Context, fromID uint64, buffer int) (rec
 		}
 		if errFollower := followerFailure(f.Err()); errFollower != nil {
 			sharedlog.Error(errFollower)
+			if sub.err == nil {
+				sub.err = errFollower
+			}
 		}
 	})
 
-	return recordsCh, nil
+	return sub, nil
 }
 
 func (s *Storage) Range() (first, last uint64) {

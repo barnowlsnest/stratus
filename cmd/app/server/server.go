@@ -355,7 +355,8 @@ func toStatus(err error) error {
 		return status.Error(codes.InvalidArgument, err.Error())
 	case errors.Is(err, stream.ErrAllSkipped):
 		return status.Error(codes.AlreadyExists, err.Error())
-	case errors.Is(err, ErrShuttingDown):
+	case errors.Is(err, ErrShuttingDown),
+		errors.Is(err, stream.ErrFeedStopped):
 		return status.Error(codes.Unavailable, err.Error())
 	case errors.Is(err, context.Canceled):
 		return status.Error(codes.Canceled, err.Error())

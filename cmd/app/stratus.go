@@ -55,8 +55,13 @@ func run() error {
 	}
 
 	mainCtx := context.Background()
-	sysCtx, sysCancel := signal.NotifyContext(mainCtx, syscall.SIGINT, syscall.SIGTERM, syscall.SIGQUIT)
-	defer sysCancel()
+	sigCtx, sigCancel := signal.NotifyContext(mainCtx, syscall.SIGINT, syscall.SIGTERM, syscall.SIGQUIT)
+	defer sigCancel()
+
+	// sysCtx also ends when the stream's live feed fails, with that failure as
+	// its cause, so the server shuts down as on a signal.
+	sysCtx, sysCancel := context.WithCancelCause(sigCtx)
+	defer sysCancel(nil)
 
 	appLogger, err := newLogger(appCfg)
 	if err != nil {
@@ -112,16 +117,20 @@ func run() error {
 		stopCache: streamCancel,
 	}
 
-	var g errgroup.Group
+	var (
+		g         errgroup.Group
+		streamErr error
+	)
 	g.Go(func() error {
 		<-sysCtx.Done()
 		return shutdown(context.Cause(sysCtx), stop)
 	})
 	g.Go(func() error {
-		return walStream.Start(streamCtx)
+		streamErr = runStream(streamCtx, walStream.Start, sysCancel)
+		return streamErr
 	})
 
-	if err := walStream.WaitForStart(sysCtx, startTimeout); err != nil {
+	if err := waitForStream(sysCtx, walStream); err != nil {
 		return err
 	}
 
@@ -129,7 +138,7 @@ func run() error {
 
 	g.Go(func() error {
 		appLogger.Info("grpc: serving", logger.Field{Key: addrField, Value: addr})
-		defer sysCancel()
+		defer sysCancel(nil)
 		return grpcServer.Serve(lis)
 	})
 
@@ -143,7 +152,35 @@ func run() error {
 	appLogger.Info("stoping the stream: ", logger.Field{Key: timeoutField, Value: stopTimeout.String()})
 	walStream.Stop(stopCtx)
 
-	return nil
+	// A failed live feed exits non-zero, so a supervisor restarts the process.
+	return streamErr
+}
+
+// waitForStream waits up to startTimeout for the stream's cache to be warm. A
+// stream that failed to start ends ctx with its error as the cause, and that
+// error is returned instead of ctx's.
+func waitForStream(ctx context.Context, str *stream.Stream) error {
+	err := str.WaitForStart(ctx, startTimeout)
+	if err == nil {
+		return nil
+	}
+
+	if cause := context.Cause(ctx); cause != nil {
+		return cause
+	}
+
+	return err
+}
+
+// runStream runs the stream's cache loop through start. If the loop ends with
+// an error, cancel shuts the server down with that error as the cause.
+func runStream(ctx context.Context, start func(context.Context) error, cancel context.CancelCauseFunc) error {
+	err := start(ctx)
+	if err != nil {
+		cancel(err)
+	}
+
+	return err
 }
 
 // stopArgs is what shutdown stops: the pprof server (nil when disabled), the
