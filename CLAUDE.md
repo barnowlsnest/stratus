@@ -63,11 +63,13 @@ many tails. If the follower ends with an error (a record that cannot be decoded,
 signal and `run` returns it (non-zero exit, for a supervisor to restart). From then on `Add` returns
 `ErrFeedStopped` (`UNAVAILABLE`) instead of reporting records that will never become readable:
 before writing, or after writing if the feed failed while it waited. A cancelled context is a
-normal stop: `Err()` is nil and `Start` returns nil. A `Stream` has one run at a time: `Start` claims it under `mu`
-(a second `Start` gets `ErrAlreadyStarted`), and a feed that ends without `Stop` leaves the stream ended
-for good, so `Start` and `WaitForStart` then return `ErrStopped` (cancelled) or `ErrFeedStopped`
-(failed). `Stop` waits, bounded by its `ctx`, for `Start` to return before the stream can start again; if
-it gives up first the stream stays running, then ends. Startup waits on `WaitForStart` before
+normal stop: `Err()` is nil and `Start` returns nil. A `Stream` is single-use: new, then running, then ended,
+under `mu`. Only the first `Start` runs (another `Start` meanwhile gets `ErrAlreadyStarted`); once it returns,
+for any reason, every later `Start` and `WaitForStart` returns why: `ErrStopped` (cancelled, including a
+cache load cut short), `ErrFeedStopped` (failed), or the cache-loading error. A failed load is not retried.
+`Stop` cancels a running `Start`, loading or following the WAL, and waits, bounded by its `ctx`, for it to
+return; it changes no state, so any number can run at once. `WaitForStart` returns nil only while the
+stream is started, and returns at once when `Start` returns. Startup waits on `WaitForStart` before
 serving, so the cache is warm before the first RPC.
 
 Reads go through the cache: `Stream.Get` clamps the range in storage to the last ID the cache-fill
