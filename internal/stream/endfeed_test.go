@@ -52,7 +52,7 @@ func (s *EndFeedSuite) TestAddWaitingWhenFeedEnds() {
 			// Add writes.
 			_, _, err = str.claim(context.Background())
 			s.Require().NoError(err)
-			str.started.Store(true)
+			markStarted(str)
 
 			addErr := make(chan error, 1)
 			go func() {
@@ -70,7 +70,7 @@ func (s *EndFeedSuite) TestAddWaitingWhenFeedEnds() {
 			default:
 			}
 
-			actualEnd := str.endFeed(tc.feedErr)
+			actualEnd := str.endFeed(str.run, tc.feedErr)
 
 			select {
 			case actual := <-addErr:
@@ -96,82 +96,82 @@ func (s *EndFeedSuite) TestStopWaitsForStart() {
 	tests := []struct {
 		name string
 		// stop runs Stop and drives the feed's end; it returns once Stop has.
-		stop     func(str *Stream, done chan struct{})
+		stop     func(str *Stream, r *run)
 		expected error
 	}{
 		{
 			name: "Start returns while Stop waits",
-			stop: func(str *Stream, done chan struct{}) {
+			stop: func(str *Stream, r *run) {
 				stopped := s.stopAsync(context.Background(), str, 1)
 				s.Require().ErrorIs(s.claimErr(str), ErrAlreadyStarted)
-				_ = str.endFeed(nil)
+				_ = str.endFeed(r, nil)
 				s.Require().ErrorIs(s.claimErr(str), ErrAlreadyStarted)
-				close(done)
+				close(r.done)
 				s.wait(stopped)
 			},
 			expected: nil,
 		},
 		{
 			name: "feed fails while Stop waits",
-			stop: func(str *Stream, done chan struct{}) {
+			stop: func(str *Stream, r *run) {
 				stopped := s.stopAsync(context.Background(), str, 1)
-				_ = str.endFeed(errors.New("disk"))
-				close(done)
+				_ = str.endFeed(r, errors.New("disk"))
+				close(r.done)
 				s.wait(stopped)
 			},
 			expected: ErrFeedStopped,
 		},
 		{
 			name: "one of two Stops gives up before the feed ends",
-			stop: func(str *Stream, done chan struct{}) {
+			stop: func(str *Stream, r *run) {
 				ctx, cancel := context.WithCancel(context.Background())
 				gaveUp := s.stopAsync(ctx, str, 1)
 				stopped := s.stopAsync(context.Background(), str, 2)
 				cancel()
 				s.wait(gaveUp)
-				_ = str.endFeed(nil)
-				close(done)
+				_ = str.endFeed(r, nil)
+				close(r.done)
 				s.wait(stopped)
 			},
 			expected: nil,
 		},
 		{
 			name: "one of two Stops gives up after the feed ended",
-			stop: func(str *Stream, done chan struct{}) {
+			stop: func(str *Stream, r *run) {
 				ctx, cancel := context.WithCancel(context.Background())
 				gaveUp := s.stopAsync(ctx, str, 1)
 				stopped := s.stopAsync(context.Background(), str, 2)
-				_ = str.endFeed(nil)
+				_ = str.endFeed(r, nil)
 				cancel()
 				s.wait(gaveUp)
 				s.Require().ErrorIs(s.claimErr(str), ErrAlreadyStarted)
-				close(done)
+				close(r.done)
 				s.wait(stopped)
 			},
 			expected: nil,
 		},
 		{
 			name: "Stop gives up before the feed ends",
-			stop: func(str *Stream, done chan struct{}) {
+			stop: func(str *Stream, r *run) {
 				ctx, cancel := context.WithCancel(context.Background())
 				cancel()
 				str.Stop(ctx)
 				s.Require().ErrorIs(s.claimErr(str), ErrAlreadyStarted)
-				_ = str.endFeed(nil)
-				close(done)
+				_ = str.endFeed(r, nil)
+				close(r.done)
 			},
 			expected: ErrStopped,
 		},
 		{
 			name: "Stop gives up after the feed ended",
-			stop: func(str *Stream, done chan struct{}) {
+			stop: func(str *Stream, r *run) {
 				ctx, cancel := context.WithCancel(context.Background())
 				stopped := s.stopAsync(ctx, str, 1)
-				_ = str.endFeed(nil)
+				_ = str.endFeed(r, nil)
 				s.Require().ErrorIs(s.claimErr(str), ErrAlreadyStarted)
 				cancel()
 				s.wait(stopped)
-				close(done)
+				close(r.done)
 			},
 			expected: ErrStopped,
 		},
@@ -180,9 +180,8 @@ func (s *EndFeedSuite) TestStopWaitsForStart() {
 	for _, tc := range tests {
 		s.Run(tc.name, func() {
 			str := s.newRunning()
-			done := str.loopDone
 
-			tc.stop(str, done)
+			tc.stop(str, str.run)
 
 			actual := s.claimErr(str)
 			if tc.expected == nil {
@@ -195,7 +194,7 @@ func (s *EndFeedSuite) TestStopWaitsForStart() {
 }
 
 // newRunning is a Stream that a Start has claimed and that is caching, with no
-// loop: the test ends its feed and closes its loopDone.
+// loop: the test ends its feed and closes its run's done.
 func (s *EndFeedSuite) newRunning() *Stream {
 	dir := s.T().TempDir()
 	w, _, err := wal.Open(dir)
@@ -209,17 +208,25 @@ func (s *EndFeedSuite) newRunning() *Stream {
 
 	_, _, err = str.claim(context.Background())
 	s.Require().NoError(err)
-	str.started.Store(true)
+	markStarted(str)
 
 	return str
+}
+
+// markStarted closes the start channel, as Start does once its feed begins.
+func markStarted(str *Stream) {
+	str.mu.Lock()
+	defer str.mu.Unlock()
+
+	close(str.startedChan)
 }
 
 // claimErr is what a new Start would get first: claim's error. A successful
 // claim is released again.
 func (s *EndFeedSuite) claimErr(str *Stream) error {
-	_, _, err := str.claim(context.Background())
+	_, r, err := str.claim(context.Background())
 	if err == nil {
-		str.release()
+		str.release(r)
 	}
 
 	return err
@@ -237,7 +244,7 @@ func (s *EndFeedSuite) stopAsync(ctx context.Context, str *Stream, waiting int) 
 	s.Require().Eventually(func() bool {
 		str.mu.RLock()
 		defer str.mu.RUnlock()
-		return str.stoppers == waiting
+		return str.run.stoppers == waiting
 	}, feedTimeout, time.Millisecond, "Stop did not start waiting")
 
 	return stopped
@@ -267,12 +274,12 @@ func (s *EndFeedSuite) TestStopWhenCtxEndsAsStartReturns() {
 		s.Run(tc.name, func() {
 			for range tc.tries {
 				str := s.newRunning()
-				done := str.loopDone
+				r := str.run
 				ctx, cancel := context.WithCancel(context.Background())
 				stopped := s.stopAsync(ctx, str, 1)
 
-				_ = str.endFeed(nil)
-				close(done)
+				_ = str.endFeed(r, nil)
+				close(r.done)
 				cancel()
 				s.wait(stopped)
 
@@ -299,11 +306,11 @@ func (s *EndFeedSuite) TestEndFeedCancelsRun() {
 			parent, cancel := context.WithCancel(context.Background())
 			defer cancel()
 
-			str.release()
-			runCtx, _, err := str.claim(parent)
+			str.release(str.run)
+			runCtx, r, err := str.claim(parent)
 			s.Require().NoError(err)
 
-			_ = str.endFeed(tc.feedErr)
+			_ = str.endFeed(r, tc.feedErr)
 
 			s.Require().ErrorIs(runCtx.Err(), context.Canceled)
 			s.NoError(parent.Err())
@@ -311,12 +318,12 @@ func (s *EndFeedSuite) TestEndFeedCancelsRun() {
 	}
 }
 
-// Start reports itself started before it closes the start channel, so a Stop
-// right after WaitForStart always sees a started stream. The test holds mu
-// while Start is between its claim and that close: Start must still become
-// started, since only the close needs mu. Over an empty WAL nothing else in
-// between takes mu.
-func (s *EndFeedSuite) TestStartedBeforeStartSignal() {
+// The stream counts as started exactly when Start closes the start channel,
+// since started is derived from that channel under mu. The test holds mu while
+// Start waits to close it: the stream is not started yet, and once mu is
+// released, WaitForStart returning means IsStarted is true, so a Stop right
+// after it always stops the run.
+func (s *EndFeedSuite) TestStartedFollowsStartSignal() {
 	tests := []struct {
 		name   string
 		buffer int
@@ -329,10 +336,12 @@ func (s *EndFeedSuite) TestStartedBeforeStartSignal() {
 		s.Run(tc.name, func() {
 			str, startErr := s.startHeldBeforeSignal(tc.buffer)
 
-			s.Eventually(str.IsStarted, feedTimeout, time.Millisecond, "Start waited for mu before reporting itself started")
+			s.Require().Eventually(func() bool { return blockedOnLock("(*Stream).Start(") }, feedTimeout, time.Millisecond)
+			s.False(str.startedLocked(), "started before the start channel closed")
 			str.mu.Unlock()
 
 			s.Require().NoError(str.WaitForStart(context.Background(), feedTimeout))
+			s.True(str.IsStarted())
 			str.Stop(context.Background())
 			select {
 			case err := <-startErr:

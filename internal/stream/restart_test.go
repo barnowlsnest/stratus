@@ -171,7 +171,7 @@ func (s *StreamSuite) TestConcurrentStarts() {
 }
 
 // The same Stream starts and stops many times in a row, each Stop coming right
-// after WaitForStart. TestStartedBeforeStartSignal proves the ordering that
+// after WaitForStart. TestStartedFollowsStartSignal proves the ordering that
 // makes such a Stop always stop the run.
 func (s *StreamSuite) TestStopRightAfterWaitForStart() {
 	tests := []struct {
