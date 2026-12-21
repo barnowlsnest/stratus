@@ -20,6 +20,21 @@ import (
 // 3.4 GiB RSS, against 427 MiB with messages under 32 KB, at the same CPU.
 const DefaultMaxReadBytes = 32_000
 
+// runState is where a Stream is in its life, guarded by Stream.mu. A Stream
+// is single-use: it goes from new to running to ended, once.
+type runState int
+
+const (
+	// stateNew is a Stream whose Start has not been called.
+	stateNew runState = iota
+	// stateRunning is a Stream whose Start has been called and has not
+	// returned: loading the cache, then following the WAL.
+	stateRunning
+	// stateEnded is a Stream whose Start has returned. It cannot start again;
+	// Start and WaitForStart return endErr.
+	stateEnded
+)
+
 type (
 	Info struct {
 		FirstID       uint64
@@ -38,12 +53,21 @@ type (
 		storage      *storage.Storage
 		lru          *lru.LRU[storage.Record]
 		// recent holds the newest subscriberBuffer records for caught-up tails.
-		recent  *recent
-		stop    context.CancelFunc
-		started atomic.Bool
-		// failed is set when the live feed ends with an error. It is set before
-		// started is cleared, so a waiter that sees the stream stopped also sees
-		// whether it failed.
+		recent *recent
+		// state, cancel and endErr are guarded by mu. cancel cancels Start's
+		// context; endErr is why Start returned: ErrStopped, the failure
+		// wrapped in ErrFeedStopped, or the cache-loading error.
+		state  runState
+		cancel context.CancelFunc
+		endErr error
+		// startedChan is closed when the cache is loaded and the feed begins;
+		// doneChan when Start returns. Both are made in New, so a waiter that
+		// comes before Start sees either.
+		startedChan chan struct{}
+		doneChan    chan struct{}
+		// failed is set when the live feed ends with an error, before endFeed
+		// takes mu, so a waiter that sees the stream stopped also sees whether
+		// it failed.
 		failed atomic.Bool
 		// lastCached is the highest ID the cache-fill loop has put into the LRU.
 		// The loop receives IDs in order with no gaps, so every ID up to it has
@@ -57,7 +81,6 @@ type (
 		watchers        watchers
 		mu              sync.RWMutex
 		newDataReadySig chan struct{}
-		startedChan     chan struct{}
 	}
 
 	// Item is a single stream entry.
@@ -141,6 +164,7 @@ func WithMaxReadBytes(size int) Option {
 func New(opts ...Option) (*Stream, error) {
 	s := &Stream{
 		startedChan:     make(chan struct{}),
+		doneChan:        make(chan struct{}),
 		newDataReadySig: make(chan struct{}),
 	}
 	for _, opt := range opts {
@@ -167,38 +191,42 @@ func (s *Stream) DataReady() <-chan struct{} {
 	return s.newDataReadySig
 }
 
-func (s *Stream) Start(ctx context.Context) error {
-	if s.IsStarted() {
-		return ErrAlreadyStarted
+// Start loads the cache, then caches every new record until the feed ends or
+// ctx is canceled. A Stream starts once: Start returns ErrAlreadyStarted while
+// it runs, and once it has returned every later Start returns why it ended:
+// ErrStopped, ErrFeedStopped, or the cache-loading error.
+func (s *Stream) Start(ctx context.Context) (err error) {
+	runCtx, err := s.begin(ctx)
+	if err != nil {
+		return err
 	}
-
-	pCtx, pCancel := context.WithCancel(ctx)
-	s.stop = pCancel
+	defer func() { s.end(err) }()
 
 	first, last := s.storage.Range()
 	s.firstID.Store(first)
 
 	if first > 0 && last > 0 {
-		if err := s.fetchAndCacheRecords(pCtx, first, last); err != nil {
+		if err := s.fetchAndCacheRecords(runCtx, first, last); err != nil {
 			return err
 		}
 	}
 	s.lastCached.Store(last)
 
-	sub, err := s.storage.Subscribe(pCtx, last, s.subscriberBuffer)
+	sub, err := s.storage.Subscribe(runCtx, last, s.subscriberBuffer)
 	if err != nil {
 		return err
 	}
 
+	// The stream is started once this channel is closed (see IsStarted), so a
+	// Stop right after WaitForStart always cancels it.
 	s.mu.Lock()
 	close(s.startedChan)
 	s.mu.Unlock()
-	s.started.Store(true)
 	limit := max(s.subscriberBuffer, 1)
 	batch := make([]*storage.Record, 0, limit)
 	records := sub.Records()
-	for r := range records {
-		batch = receiveWaiting(records, append(batch, r), limit)
+	for rec := range records {
+		batch = receiveWaiting(records, append(batch, rec), limit)
 		s.cacheBatch(batch)
 		// Drop the references so the batch does not keep evicted records alive.
 		clear(batch)
@@ -206,41 +234,81 @@ func (s *Stream) Start(ctx context.Context) error {
 		s.notify()
 	}
 
-	return s.endFeed(sub.Err())
-}
-
-// endFeed marks the stream stopped once its live feed has ended and wakes every
-// waiter. A feed that ended with feedErr marks the stream failed first, so an
-// Add that sees it stopped also sees the failure, and returns feedErr wrapped
-// in ErrFeedStopped; a normal stop returns nil.
-func (s *Stream) endFeed(feedErr error) error {
-	if feedErr != nil {
+	if feedErr := sub.Err(); feedErr != nil {
+		// failed is set before end takes mu, so an Add that sees the stream
+		// stopped also sees the failure.
 		s.failed.Store(true)
-	}
-
-	s.started.Swap(false)
-	s.notify()
-
-	if feedErr != nil {
 		return fmt.Errorf("%w: %w", ErrFeedStopped, feedErr)
 	}
 
 	return nil
 }
 
+// begin moves a new Stream to running and returns the context Start runs
+// with. It returns ErrAlreadyStarted while Start runs, and why Start ended
+// once it has.
+func (s *Stream) begin(ctx context.Context) (context.Context, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	switch s.state {
+	case stateRunning:
+		return nil, ErrAlreadyStarted
+	case stateEnded:
+		return nil, s.endErr
+	case stateNew:
+	}
+
+	runCtx, cancel := context.WithCancel(ctx)
+	s.cancel = cancel
+	s.state = stateRunning
+
+	return runCtx, nil
+}
+
+// end marks the Stream ended once Start returns err, records why, cancels
+// Start's context, closes the done channel and wakes every waiter. A nil err,
+// or a cache load cut short by a cancel, is recorded as ErrStopped.
+func (s *Stream) end(err error) {
+	s.mu.Lock()
+	s.cancel()
+	s.state = stateEnded
+	s.endErr = err
+	if err == nil || errors.Is(err, context.Canceled) {
+		s.endErr = ErrStopped
+	}
+	close(s.doneChan)
+	s.mu.Unlock()
+
+	s.notify()
+}
+
+// Stop cancels a running Start, whether it is loading the cache or following
+// the WAL, and waits for it to return or for ctx to end. It changes no state
+// itself, so any number of Stops can run at once. On a Stream that is new or
+// has ended it does nothing.
 func (s *Stream) Stop(ctx context.Context) {
-	if !s.IsStarted() {
+	s.mu.RLock()
+	running := s.state == stateRunning
+	cancel, done := s.cancel, s.doneChan
+	s.mu.RUnlock()
+
+	if !running {
 		return
 	}
 
-	s.stop()
-	s.storage.WaitSubscribersDone(ctx)
-	s.mu.Lock()
-	s.startedChan = make(chan struct{})
-	s.mu.Unlock()
-	s.started.Swap(false)
+	cancel()
+
+	select {
+	case <-done:
+	case <-ctx.Done():
+	}
 }
 
+// WaitForStart waits up to timeout for Start to load the cache and begin its
+// feed. It returns nil only while the stream is started, so a Stop right after
+// it always cancels Start; once Start has returned, including after a failed
+// cache load, it returns why.
 func (s *Stream) WaitForStart(ctx context.Context, timeout time.Duration) error {
 	tCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
@@ -248,13 +316,42 @@ func (s *Stream) WaitForStart(ctx context.Context, timeout time.Duration) error 
 	select {
 	case <-tCtx.Done():
 		return tCtx.Err()
-	case <-s.startedSignal():
+	case <-s.startedChan:
+	case <-s.doneChan:
+	}
+
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+
+	if s.startedLocked() {
 		return nil
+	}
+
+	return s.endErr
+}
+
+// isClosed reports whether ch is closed, without blocking.
+func isClosed(ch <-chan struct{}) bool {
+	select {
+	case <-ch:
+		return true
+	default:
+		return false
 	}
 }
 
+// IsStarted reports whether Start has loaded the cache and is following the
+// WAL.
 func (s *Stream) IsStarted() bool {
-	return s.started.Load()
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+
+	return s.startedLocked()
+}
+
+// startedLocked is IsStarted for a caller that holds mu.
+func (s *Stream) startedLocked() bool {
+	return s.state == stateRunning && isClosed(s.startedChan)
 }
 
 // Add writes records and waits until they are cached. It returns ErrFeedStopped
@@ -572,10 +669,4 @@ func (s *Stream) notify() {
 	close(prev)
 
 	s.watchers.wake()
-}
-
-func (s *Stream) startedSignal() <-chan struct{} {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	return s.startedChan
 }
