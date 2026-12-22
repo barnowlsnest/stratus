@@ -345,15 +345,20 @@ func (s *StopSuite) TestStopEndsTailBlockedInSend() {
 }
 
 // A cache loop that fails shuts the server down with its error as the cause,
-// and run returns that error; one that stops normally cancels nothing.
+// and run returns that error; one that stops normally cancels nothing. A cache
+// load cut short by a stop returns context.Canceled, which is a normal stop.
 func (s *StopSuite) TestRunStreamCancelsOnFailure() {
 	failure := errors.New("feed failed")
 	tests := []struct {
 		name     string
 		startErr error
+		stopped  bool
+		expected error
 	}{
-		{name: "feed failed", startErr: failure},
+		{name: "feed failed", startErr: failure, expected: failure},
 		{name: "stopped", startErr: nil},
+		{name: "cache load cut short by a stop", startErr: context.Canceled, stopped: true},
+		{name: "canceled error without a stop", startErr: context.Canceled, expected: context.Canceled},
 	}
 
 	for _, tc := range tests {
@@ -361,15 +366,21 @@ func (s *StopSuite) TestRunStreamCancelsOnFailure() {
 			ctx, cancel := context.WithCancelCause(context.Background())
 			defer cancel(nil)
 
-			actual := runStream(context.Background(), func(context.Context) error { return tc.startErr }, cancel)
+			streamCtx, streamCancel := context.WithCancel(context.Background())
+			defer streamCancel()
+			if tc.stopped {
+				streamCancel()
+			}
 
-			if tc.startErr == nil {
+			actual := runStream(streamCtx, func(context.Context) error { return tc.startErr }, cancel)
+
+			if tc.expected == nil {
 				s.NoError(actual)
 				s.NoError(ctx.Err())
 				return
 			}
-			s.ErrorIs(actual, tc.startErr)
-			s.ErrorIs(context.Cause(ctx), tc.startErr)
+			s.ErrorIs(actual, tc.expected)
+			s.ErrorIs(context.Cause(ctx), tc.expected)
 		})
 	}
 }
