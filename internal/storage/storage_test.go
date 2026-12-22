@@ -157,6 +157,60 @@ func (s *StorageSuite) TestClampBatch() {
 	}
 }
 
+// ClampReadRange needs both IDs set, clamps like ClampRange and refuses, rather
+// than cuts short, a clamped range longer than the max range records.
+func (s *StorageSuite) TestClampReadRange() {
+	tests := []struct {
+		expectedErr  error
+		name         string
+		fromID       uint64
+		toID         uint64
+		ceiling      uint64
+		expectedFrom uint64
+		expectedTo   uint64
+	}{
+		{name: "range within limit", fromID: 3, toID: 5, ceiling: 10, expectedFrom: 3, expectedTo: 5},
+		{name: "range of exactly the limit", fromID: 3, toID: 6, ceiling: 10, expectedFrom: 3, expectedTo: 6},
+		{name: "range one past the limit", fromID: 3, toID: 7, ceiling: 10, expectedErr: storage.ErrTooLongRangeToRead},
+		{name: "huge end id over the limit", fromID: 2, toID: ^uint64(0), ceiling: 10, expectedErr: storage.ErrTooLongRangeToRead},
+		{name: "within limit once clamped", fromID: 5, toID: 100, ceiling: 6, expectedFrom: 5, expectedTo: 6},
+		{name: "zero start", fromID: 0, toID: 2, ceiling: 10, expectedErr: storage.ErrZeroRangeBound},
+		{name: "zero end", fromID: 9, toID: 0, ceiling: 10, expectedErr: storage.ErrZeroRangeBound},
+		{name: "zero start and end", fromID: 0, toID: 0, ceiling: 10, expectedErr: storage.ErrZeroRangeBound},
+		{name: "range above ceiling", fromID: 7, toID: 9, ceiling: 6, expectedErr: storage.ErrOutOfBounds},
+	}
+
+	st := s.newStorage(10, storage.WithMaxRangeRecords(4))
+	for _, tc := range tests {
+		s.Run(tc.name, func() {
+			last := min(uint64(10), tc.ceiling)
+			actualFrom, actualTo, err := st.ClampReadRange(tc.fromID, tc.toID, 1, last)
+			if tc.expectedErr != nil {
+				s.Require().ErrorIs(err, tc.expectedErr)
+
+				return
+			}
+
+			s.Require().NoError(err)
+			s.Equal(tc.expectedFrom, actualFrom)
+			s.Equal(tc.expectedTo, actualTo)
+		})
+	}
+}
+
+// Without WithMaxRangeRecords, ClampReadRange allows DefaultMaxRangeRecords.
+func (s *StorageSuite) TestClampReadRangeDefault() {
+	const total = storage.DefaultMaxRangeRecords + 1
+	st := s.newStorage(total)
+
+	_, actualTo, err := st.ClampReadRange(1, storage.DefaultMaxRangeRecords, 1, total)
+	s.Require().NoError(err)
+	s.Equal(uint64(storage.DefaultMaxRangeRecords), actualTo)
+
+	_, _, err = st.ClampReadRange(1, total, 1, total)
+	s.Require().ErrorIs(err, storage.ErrTooLongRangeToRead)
+}
+
 // The batch read cap still applies to Read.
 func (s *StorageSuite) TestReadStillCapped() {
 	st := s.newStorage(100)

@@ -122,8 +122,12 @@ at least one record. The budget counts each record as its payload plus `recordOv
 an upper bound on protobuf's per-record cost). The 32,000 default keeps messages under 32 KiB, so
 gRPC encodes them into 32 KB pooled buffers: larger messages take 1 MB buffers, one per lagging
 tail, which was 3.4 GiB RSS with 2048 tails. Before the limits, a tail far behind got its whole
-backlog in one message and failed past the client's 4 MiB receive limit. `ReadRange` still uses
-`Get`, which has neither limit.
+backlog in one message and failed past the client's 4 MiB receive limit. `ReadRange` uses
+`Get`, which has neither limit but goes through `storage.ClampReadRange`: both IDs must be non-zero
+(`ErrZeroRangeBound`), and a range that still holds more than `max_range_records` (default 128)
+once clamped to the stream is refused with `ErrTooLongRangeToRead`, both `INVALID_ARGUMENT`, before
+any record is read. It is refused, not cut short, so one `ReadRange` never holds more than that many
+records, wherever they are read from.
 
 ## Conventions
 

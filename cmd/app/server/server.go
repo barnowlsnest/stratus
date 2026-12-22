@@ -247,9 +247,10 @@ func (s *Server) GetStreamInfo(context.Context, *emptypb.Empty) (*stratusv1.GetS
 	}
 
 	streamInfo := &stratusv1.StreamInfo{
-		Range:         streamRange,
-		CachedRecords: i.CachedRecords,
-		FsRecords:     i.FSRecords,
+		Range:           streamRange,
+		CachedRecords:   i.CachedRecords,
+		FsRecords:       i.FSRecords,
+		MaxRangeRecords: i.MaxRangeRecords,
 	}
 
 	return &stratusv1.GetStreamInfoResponse{
@@ -349,6 +350,7 @@ func toStatus(err error) error {
 	case errors.Is(err, storage.ErrOutOfBounds):
 		return status.Error(codes.OutOfRange, err.Error())
 	case errors.Is(err, storage.ErrTooLongRangeToRead),
+		errors.Is(err, storage.ErrZeroRangeBound),
 		errors.Is(err, storage.ErrEmptyRecord),
 		errors.Is(err, storage.ErrNilRecord),
 		errors.Is(err, storage.ErrEmptyDedupKey):

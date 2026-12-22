@@ -75,7 +75,7 @@ func run() error {
 
 	defer func() { _ = w.Close() }()
 
-	walStorage, err := newStorage(sysCtx, w, appCfg.WALDir, dedup.New(appCfg.DedupWindow), appCfg.MaxBatchReadSize)
+	walStorage, err := newStorage(sysCtx, w, appCfg, dedup.New(appCfg.DedupWindow))
 	if err != nil {
 		return err
 	}
@@ -325,17 +325,18 @@ func newWAL(appCfg *config.Config, appLogger *logger.Logger) (*wal.WAL, error) {
 	return w, nil
 }
 
-// newStorage builds the storage; a maxReadBatch of zero or less keeps the
-// storage's default. ctx is the signal context, so a shutdown signal stops the
-// dedup key reload at startup.
+// newStorage builds the storage; a max_batch_read_size or max_range_records of
+// zero or less keeps the storage's default. ctx is the signal context, so a
+// shutdown signal stops the dedup key reload at startup.
 func newStorage(
-	ctx context.Context, w *wal.WAL, walDir string, d *dedup.Deduplicator, maxReadBatch int,
+	ctx context.Context, w *wal.WAL, appCfg *config.Config, d *dedup.Deduplicator,
 ) (*storage.Storage, error) {
 	return storage.New(ctx,
 		storage.WithDeduplicator(d),
 		storage.WithWAL(w),
-		storage.WithDir(walDir),
-		storage.WithMaxReadBatchSize(uint64(max(maxReadBatch, 0))),
+		storage.WithDir(appCfg.WALDir),
+		storage.WithMaxReadBatchSize(uint64(max(appCfg.MaxBatchReadSize, 0))),
+		storage.WithMaxRangeRecords(uint64(max(appCfg.MaxRangeRecords, 0))),
 	)
 }
 

@@ -20,7 +20,7 @@ const (
 	// sideWidth is the outer width of the right hand column.
 	sideWidth = 38
 	// infoHeight is the outer height of the info panel.
-	infoHeight = 11
+	infoHeight = 12
 	// minPanelWidth and minPanelHeight keep the panels renderable on small
 	// terminals, even when the frame then overflows the window.
 	minPanelWidth  = 24

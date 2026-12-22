@@ -2,6 +2,7 @@ package tui
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
@@ -35,8 +36,16 @@ func fetchInfoCmd(ctx context.Context, client *stratusv1.Client) tea.Cmd {
 	}
 }
 
+// errSeedIncomplete reports a seed read that ended without error before the
+// last record it asked for, such as at its timeout.
+var errSeedIncomplete = errors.New("history read ended early")
+
 // seedCmd loads the last records of the stream so the viewer is not empty
-// before the first live append arrives.
+// before the first live append arrives. It reads them with ReadOffset, which,
+// unlike ReadRange, is not held to the server's max_range_records. A read that
+// stops partway keeps the records it got and reports why, and the live tail
+// resumes after the last record it got (from startID if none), so the records
+// it missed are not skipped.
 func seedCmd(ctx context.Context, client *stratusv1.Client, rng stratusv1.Range) tea.Cmd {
 	return func() tea.Msg {
 		if rng.End == 0 {
@@ -54,13 +63,39 @@ func seedCmd(ctx context.Context, client *stratusv1.Client, rng stratusv1.Range)
 		callCtx, cancel := context.WithTimeout(ctx, callTimeout)
 		defer cancel()
 
-		records, err := client.ReadRange(callCtx, startID, rng.End, callTimeout)
-		if err != nil {
-			return seedMsg{nextID: rng.End + 1, err: err}
+		records, err := readSeed(callCtx, client, startID, rng.End)
+
+		nextID := startID
+		if len(records) > 0 {
+			nextID = records[len(records)-1].ID + 1
 		}
 
-		return seedMsg{records: records, nextID: rng.End + 1}
+		return seedMsg{records: records, nextID: nextID, err: err}
 	}
+}
+
+// readSeed reads startID through endID with one ReadOffset and returns the
+// records it got, with the error that stopped it before endID, if any.
+func readSeed(ctx context.Context, client *stratusv1.Client, startID, endID uint64) ([]stratusv1.OutputRecord, error) {
+	// ReadOffset sends one record fewer than max_records.
+	tail, err := client.ReadOffsetTail(ctx, startID, endID-startID+2, callTimeout)
+	if err != nil {
+		return nil, err
+	}
+
+	records := make([]stratusv1.OutputRecord, 0, endID-startID+1)
+	for record := range tail.Records() {
+		records = append(records, record)
+	}
+
+	if err := tail.Err(); err != nil {
+		return records, err
+	}
+	if len(records) == 0 || records[len(records)-1].ID < endID {
+		return records, errSeedIncomplete
+	}
+
+	return records, nil
 }
 
 func waitTailCmd(events <-chan tailEvent) tea.Cmd {

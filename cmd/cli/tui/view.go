@@ -128,6 +128,7 @@ func (m *Model) infoBody(width int) string {
 		row("DISK", humanCount(disk)),
 		s.label.Render(fit("SPLIT", 8))+s.meter(meterWidth, ratio)+s.value.Render(fmt.Sprintf(" %3.0f%%", ratio*100)),
 		row("FLUX", fmt.Sprintf("%.1f rec/s", m.flux)),
+		row("LIMIT", fmt.Sprintf("%d per ReadRange", m.info.MaxRangeRecords)),
 		row("SYNC", updated+" · "+infoInterval.String()),
 	)
 }

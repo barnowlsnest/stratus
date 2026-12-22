@@ -49,6 +49,8 @@ type StreamInfo struct {
 	CachedRecords uint64
 	// FSRecords is the number of records persisted on the filesystem.
 	FSRecords uint64
+	// MaxRangeRecords is the most records one ReadRange returns.
+	MaxRangeRecords uint64
 }
 
 // DeleteResult reports the outcome of a Delete call.
@@ -85,9 +87,10 @@ func fromProtoOutputRecords(in []*pb.OutputRecord) []OutputRecord {
 
 func fromProtoStreamInfo(i *pb.StreamInfo) StreamInfo {
 	return StreamInfo{
-		Range:         fromProtoRange(i.GetRange()),
-		CachedRecords: i.GetCachedRecords(),
-		FSRecords:     i.GetFsRecords(),
+		Range:           fromProtoRange(i.GetRange()),
+		CachedRecords:   i.GetCachedRecords(),
+		FSRecords:       i.GetFsRecords(),
+		MaxRangeRecords: i.GetMaxRangeRecords(),
 	}
 }
 

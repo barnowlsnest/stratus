@@ -110,6 +110,9 @@ memory you give the server.
 - **Record and response size.** gRPC's default 4 MiB receive limit caps a single `Add`, and also any
   `ReadRange` response that a default client receives. For example, 64 records of 64 KiB fail with
   `RESOURCE_EXHAUSTED`.
+- **`ReadRange` reads at most `max_range_records`** (default 128) records; a longer range is
+  refused with `INVALID_ARGUMENT` before any record is read. Read longer ranges in steps, or with
+  `ReadOffset`.
 - **Writes are fsynced before `Add` returns.** Group commits hold up to `wal_batch_size` requests,
   so a client doing single-record `Add` calls is bound by fsync latency. Batch records.
 - **`Add` returns once its records are in the cache**, so they are readable as soon as it returns.
@@ -178,11 +181,11 @@ The service is `stratus.v1.StreamService`, defined in [`proto/stratus/v1/stratus
 | RPC              | Kind          | Purpose                                                         |
 |------------------|---------------|-----------------------------------------------------------------|
 | `Add`            | unary         | Append a batch of records.                                      |
-| `ReadRange`      | unary         | Read the inclusive ID range `[start_id, end_id]`.               |
+| `ReadRange`      | unary         | Read the inclusive ID range `[start_id, end_id]`, up to `max_range_records` records. |
 | `ReadOffset`     | server stream | Read up to `max_records` from `start_id`, tailing for new ones. |
 | `Delete`         | unary         | Drop records before `end_id`; the record at `end_id` stays.     |
 | `ReconcileCache` | unary         | Rebuild the in-memory cache from the WAL.                       |
-| `GetStreamInfo`  | unary         | Report the current range and record counts.                     |
+| `GetStreamInfo`  | unary         | Report the current range, record counts and `ReadRange` limit.  |
 
 ### Add
 
@@ -199,13 +202,14 @@ and `added_records` covers only the records that made it in.
 
 ### ReadRange
 
-Reads `[start_id, end_id]` inclusive. Either bound may be `0`, meaning "the stream's current
-first / last ID", so `{}` reads the whole stream.
+Reads `[start_id, end_id]` inclusive. Both IDs must be non-zero: a `0` start or end, including an
+empty request, is `INVALID_ARGUMENT`.
 
 The range is clamped to the stream's window: a range that overlaps the window is trimmed to it,
-while a range entirely outside it is `OUT_OF_RANGE`. Records are served from the LRU cache,
-and from the first miss the rest of the range is read from the WAL in one pass and cached, so there is no
-fixed per-request record cap.
+while a range entirely outside it is `OUT_OF_RANGE`. A range that still holds more than
+`max_range_records` (default 128) records once trimmed is `INVALID_ARGUMENT`, refused before any
+record is read rather than cut short. Records are served from the LRU cache, and from the first
+miss the rest of the range is read from the WAL in one pass without caching it.
 
 `timeout` bounds the read on the server side; when unset or non-positive, the read is bounded
 only by the caller's context.
@@ -245,14 +249,14 @@ in one pass. The startup preload works the same way.
 
 ### GetStreamInfo
 
-Returns the stream `range`, `cached_records` (entries currently in the LRU) and `fs_records`
-(records in the WAL).
+Returns the stream `range`, `cached_records` (entries currently in the LRU), `fs_records`
+(records in the WAL) and `max_range_records` (the most records one `ReadRange` returns).
 
 ### Status codes
 
 | Code                             | Cause                                                                        |
 |----------------------------------|------------------------------------------------------------------------------|
-| `INVALID_ARGUMENT`               | empty batch, empty record or dedup key, `max_records` of 0, timeout over 24h |
+| `INVALID_ARGUMENT`               | empty batch, empty record or dedup key, `max_records` of 0, timeout over 24h, `ReadRange` with a `0` start or end ID or more than `max_range_records` records |
 | `OUT_OF_RANGE`                   | requested range lies outside the stream window                               |
 | `ALREADY_EXISTS`                 | every record in the batch was a duplicate                                    |
 | `DEADLINE_EXCEEDED` / `CANCELED` | context expired or cancelled                                                 |
@@ -330,6 +334,7 @@ Settings come from flags or environment variables of the same name (uppercased).
 | `wal_max_segment_size` | `64MB`      | segment size before rotation                                                                                               |
 | `wal_max_record_size`  | `8MB`       | largest single record the WAL accepts; gRPC's default 4 MiB receive limit applies first, so `Add` rejects a 4 MiB record    |
 | `max_batch_read_size`  | `1024`      | most records in one `ReadOffset` message                                                                                   |
+| `max_range_records`    | `128`       | most records one `ReadRange` returns; a longer range is `INVALID_ARGUMENT`; `0` or below keeps the default                 |
 | `max_read_bytes`       | `32000`     | most encoded bytes in one `ReadOffset` message; see [Tail message size](#tail-message-size)                                |
 | `auth_token`           | —           | bearer token every RPC must carry; env `AUTH_TOKEN` only, no flag; optional                                                |
 | `tls_cert_file`        | —           | PEM certificate; enables TLS together with `tls_key_file`                                                                  |

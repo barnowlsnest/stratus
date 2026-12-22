@@ -24,9 +24,10 @@ func TestViewSuite(t *testing.T) {
 func (s *ViewSuite) newModel(width, height int) *Model {
 	m := NewModel(s.T().Context(), nil, &options.Options{Host: "127.0.0.1", Port: 8000})
 	m.info = stratusv1.StreamInfo{
-		Range:         stratusv1.Range{Start: 12, End: 4096},
-		CachedRecords: 3200,
-		FSRecords:     885,
+		Range:           stratusv1.Range{Start: 12, End: 4096},
+		CachedRecords:   3200,
+		FSRecords:       885,
+		MaxRangeRecords: 128,
 	}
 	m.online = true
 	m.updatedAt = time.Unix(0, 0)
@@ -73,7 +74,7 @@ func (s *ViewSuite) TestPanelsAndMenuRendered() {
 
 	actual := m.View().Content
 
-	for _, expected := range []string{"STREAM", "INFO", "COMMANDS", "APPEND", "DELETE", "RECONCILE", "#00004092"} {
+	for _, expected := range []string{"STREAM", "INFO", "COMMANDS", "APPEND", "DELETE", "RECONCILE", "#00004092", "128 per ReadRange"} {
 		s.Contains(actual, expected)
 	}
 }

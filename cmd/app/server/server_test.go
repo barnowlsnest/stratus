@@ -476,3 +476,71 @@ func (s *ServerSuite) TestToStatusUnavailable() {
 		})
 	}
 }
+
+// ReadRange answers INVALID_ARGUMENT, through the client, to a zero start or
+// end ID and to a range that holds more than max_range_records once clamped to
+// the stream; a range within the limit is read.
+func (s *ServerSuite) TestReadRangeLimit() {
+	str, client := s.startServerWith(storage.WithMaxRangeRecords(3))
+	_, err := str.Add(context.Background(), s.newRecords(5))
+	s.Require().NoError(err)
+
+	tests := []struct {
+		name         string
+		startID      uint64
+		endID        uint64
+		expectedCode codes.Code
+		expectedIDs  []uint64
+	}{
+		{name: "range of exactly the limit", startID: 2, endID: 4, expectedCode: codes.OK, expectedIDs: []uint64{2, 3, 4}},
+		{name: "within limit once clamped", startID: 4, endID: 100, expectedCode: codes.OK, expectedIDs: []uint64{4, 5}},
+		{name: "one past the limit", startID: 1, endID: 4, expectedCode: codes.InvalidArgument},
+		{name: "zero end", startID: 1, endID: 0, expectedCode: codes.InvalidArgument},
+		{name: "zero start", startID: 0, endID: 2, expectedCode: codes.InvalidArgument},
+		{name: "empty request", startID: 0, endID: 0, expectedCode: codes.InvalidArgument},
+	}
+
+	for _, tc := range tests {
+		s.Run(tc.name, func() {
+			records, readErr := client.ReadRange(context.Background(), tc.startID, tc.endID, 0)
+			s.Equal(tc.expectedCode, status.Code(readErr))
+
+			actual := make([]uint64, 0, len(records))
+			for _, r := range records {
+				actual = append(actual, r.ID)
+			}
+			s.Equal(tc.expectedIDs, nilIfEmpty(actual))
+		})
+	}
+}
+
+func nilIfEmpty(ids []uint64) []uint64 {
+	if len(ids) == 0 {
+		return nil
+	}
+
+	return ids
+}
+
+// GetStreamInfo reports the storage's max_range_records: the configured value,
+// or the default when none is set.
+func (s *ServerSuite) TestGetStreamInfoMaxRangeRecords() {
+	tests := []struct {
+		name     string
+		opts     []storage.Option
+		expected uint64
+	}{
+		{name: "configured", opts: []storage.Option{storage.WithMaxRangeRecords(3)}, expected: 3},
+		{name: "default", expected: storage.DefaultMaxRangeRecords},
+	}
+
+	for _, tc := range tests {
+		s.Run(tc.name, func() {
+			_, client := s.startServerWith(tc.opts...)
+
+			info, err := client.GetStreamInfo(context.Background())
+			s.Require().NoError(err)
+			s.Equal(tc.expected, info.MaxRangeRecords)
+		})
+	}
+}

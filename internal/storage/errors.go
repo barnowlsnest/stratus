@@ -14,4 +14,5 @@ var (
 	ErrTooLongRangeToRead = errors.New("storage: requested range exceeds max read size")
 	ErrBadRecordHeader    = errors.New("storage: record header can't be decoded")
 	ErrBadFormatFile      = errors.New("storage: format file can't be decoded")
+	ErrZeroRangeBound     = errors.New("storage: start and end IDs must be non-zero")
 )

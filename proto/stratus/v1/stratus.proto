@@ -25,6 +25,8 @@ message StreamInfo {
   Range range=1;
   uint64 cached_records=2;
   uint64 fs_records=3;
+  // max_range_records is the most records one ReadRange returns.
+  uint64 max_range_records=4;
 }
 
 message ReconcileCacheResponse {

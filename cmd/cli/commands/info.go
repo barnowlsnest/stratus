@@ -35,6 +35,7 @@ func runInfoFunc(client *stratusv1.Client) func(cmd *cobra.Command, args []strin
 			logger.Uint64Field("end", res.Range.End),
 			logger.Uint64Field("in_memory", res.CachedRecords),
 			logger.Uint64Field("on_disk", res.FSRecords),
+			logger.Uint64Field("max_range_records", res.MaxRangeRecords),
 		)
 
 		return nil
