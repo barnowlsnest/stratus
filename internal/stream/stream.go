@@ -26,6 +26,8 @@ type (
 		LastID        uint64
 		CachedRecords uint64
 		FSRecords     uint64
+		// MaxRangeRecords is the most records one Get returns.
+		MaxRangeRecords uint64
 	}
 
 	Stream struct {
@@ -368,10 +370,11 @@ func (s *Stream) Info() Info {
 	cacheEntriesCount := max(s.lru.Len(), 0)
 
 	return Info{
-		FirstID:       visible.first,
-		LastID:        visible.last,
-		FSRecords:     walLastID - firstID + 1,
-		CachedRecords: uint64(cacheEntriesCount),
+		FirstID:         visible.first,
+		LastID:          visible.last,
+		FSRecords:       walLastID - firstID + 1,
+		CachedRecords:   uint64(cacheEntriesCount),
+		MaxRangeRecords: s.storage.MaxRangeRecords(),
 	}
 }
 

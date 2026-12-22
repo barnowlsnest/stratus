@@ -185,7 +185,7 @@ The service is `stratus.v1.StreamService`, defined in [`proto/stratus/v1/stratus
 | `ReadOffset`     | server stream | Read up to `max_records` from `start_id`, tailing for new ones. |
 | `Delete`         | unary         | Drop records before `end_id`; the record at `end_id` stays.     |
 | `ReconcileCache` | unary         | Rebuild the in-memory cache from the WAL.                       |
-| `GetStreamInfo`  | unary         | Report the current range and record counts.                     |
+| `GetStreamInfo`  | unary         | Report the current range, record counts and `ReadRange` limit.  |
 
 ### Add
 
@@ -249,8 +249,8 @@ in one pass. The startup preload works the same way.
 
 ### GetStreamInfo
 
-Returns the stream `range`, `cached_records` (entries currently in the LRU) and `fs_records`
-(records in the WAL).
+Returns the stream `range`, `cached_records` (entries currently in the LRU), `fs_records`
+(records in the WAL) and `max_range_records` (the most records one `ReadRange` returns).
 
 ### Status codes
 

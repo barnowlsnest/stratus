@@ -521,3 +521,26 @@ func nilIfEmpty(ids []uint64) []uint64 {
 
 	return ids
 }
+
+// GetStreamInfo reports the storage's max_range_records: the configured value,
+// or the default when none is set.
+func (s *ServerSuite) TestGetStreamInfoMaxRangeRecords() {
+	tests := []struct {
+		name     string
+		opts     []storage.Option
+		expected uint64
+	}{
+		{name: "configured", opts: []storage.Option{storage.WithMaxRangeRecords(3)}, expected: 3},
+		{name: "default", expected: storage.DefaultMaxRangeRecords},
+	}
+
+	for _, tc := range tests {
+		s.Run(tc.name, func() {
+			_, client := s.startServerWith(tc.opts...)
+
+			info, err := client.GetStreamInfo(context.Background())
+			s.Require().NoError(err)
+			s.Equal(tc.expected, info.MaxRangeRecords)
+		})
+	}
+}

@@ -247,9 +247,10 @@ func (s *Server) GetStreamInfo(context.Context, *emptypb.Empty) (*stratusv1.GetS
 	}
 
 	streamInfo := &stratusv1.StreamInfo{
-		Range:         streamRange,
-		CachedRecords: i.CachedRecords,
-		FsRecords:     i.FSRecords,
+		Range:           streamRange,
+		CachedRecords:   i.CachedRecords,
+		FsRecords:       i.FSRecords,
+		MaxRangeRecords: i.MaxRangeRecords,
 	}
 
 	return &stratusv1.GetStreamInfoResponse{
