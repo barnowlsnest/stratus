@@ -43,7 +43,9 @@ var errSeedIncomplete = errors.New("history read ended early")
 // seedCmd loads the last records of the stream so the viewer is not empty
 // before the first live append arrives. It reads them with ReadOffset, which,
 // unlike ReadRange, is not held to the server's max_range_records. A read that
-// stops partway keeps the records it got and reports why.
+// stops partway keeps the records it got and reports why, and the live tail
+// resumes after the last record it got (from startID if none), so the records
+// it missed are not skipped.
 func seedCmd(ctx context.Context, client *stratusv1.Client, rng stratusv1.Range) tea.Cmd {
 	return func() tea.Msg {
 		if rng.End == 0 {
@@ -63,7 +65,12 @@ func seedCmd(ctx context.Context, client *stratusv1.Client, rng stratusv1.Range)
 
 		records, err := readSeed(callCtx, client, startID, rng.End)
 
-		return seedMsg{records: records, nextID: rng.End + 1, err: err}
+		nextID := startID
+		if len(records) > 0 {
+			nextID = records[len(records)-1].ID + 1
+		}
+
+		return seedMsg{records: records, nextID: nextID, err: err}
 	}
 }
 

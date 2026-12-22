@@ -144,7 +144,7 @@ func (s *SeedSuite) TestSeedIgnoresRangeLimit() {
 }
 
 // partialTail is a server whose ReadOffset sends sent records from the start
-// ID and then ends with err.
+// ID, if any, and then ends with err.
 type partialTail struct {
 	stratusv1api.UnimplementedStreamServiceServer
 	err  error
@@ -158,33 +158,56 @@ func (p *partialTail) ReadOffset(
 	for id := req.GetStartId(); id < req.GetStartId()+p.sent; id++ {
 		records = append(records, &stratusv1api.OutputRecord{Id: id, RawData: []byte("v")})
 	}
-	if err := str.Send(&stratusv1api.ReadResponse{Records: records}); err != nil {
-		return err
+	if len(records) > 0 {
+		if err := str.Send(&stratusv1api.ReadResponse{Records: records}); err != nil {
+			return err
+		}
 	}
 
 	return p.err
 }
 
 // A seed that stops partway keeps the records it got and reports why, and the
-// live tail still starts after the last ID asked for.
+// live tail resumes after the last record it got, or from the first ID asked
+// for when it got none, so no record is skipped.
 func (s *SeedSuite) TestSeedStopsPartway() {
 	tests := []struct {
-		svcErr       error
-		expectedErr  error
-		name         string
-		expectedCode codes.Code
+		svcErr         error
+		expectedErr    error
+		name           string
+		sent           uint64
+		expectedCode   codes.Code
+		expectedIDs    []uint64
+		expectedNextID uint64
 	}{
 		{
-			name:         "server error",
-			svcErr:       grpcstatus.Error(codes.OutOfRange, "deleted"),
-			expectedCode: codes.OutOfRange,
+			name:           "server error",
+			svcErr:         grpcstatus.Error(codes.OutOfRange, "deleted"),
+			sent:           3,
+			expectedCode:   codes.OutOfRange,
+			expectedIDs:    []uint64{1, 2, 3},
+			expectedNextID: 4,
 		},
-		{name: "ended early", expectedErr: errSeedIncomplete, expectedCode: codes.Unknown},
+		{
+			name:           "ended early",
+			sent:           3,
+			expectedErr:    errSeedIncomplete,
+			expectedCode:   codes.Unknown,
+			expectedIDs:    []uint64{1, 2, 3},
+			expectedNextID: 4,
+		},
+		{
+			name:           "nothing received",
+			svcErr:         grpcstatus.Error(codes.Unavailable, "down"),
+			expectedCode:   codes.Unavailable,
+			expectedIDs:    []uint64{},
+			expectedNextID: 1,
+		},
 	}
 
 	for _, tc := range tests {
 		s.Run(tc.name, func() {
-			client := s.serve(&partialTail{sent: 3, err: tc.svcErr})
+			client := s.serve(&partialTail{sent: tc.sent, err: tc.svcErr})
 
 			actual, ok := seedCmd(context.Background(), client, stratusv1.Range{Start: 1, End: 10})().(seedMsg)
 			s.Require().True(ok)
@@ -193,8 +216,8 @@ func (s *SeedSuite) TestSeedStopsPartway() {
 				s.Require().ErrorIs(actual.err, tc.expectedErr)
 			}
 			s.Equal(tc.expectedCode, grpcstatus.Code(actual.err))
-			s.Equal([]uint64{1, 2, 3}, seedIDs(actual))
-			s.Equal(uint64(11), actual.nextID)
+			s.Equal(tc.expectedIDs, seedIDs(actual))
+			s.Equal(tc.expectedNextID, actual.nextID)
 		})
 	}
 }
