@@ -373,3 +373,78 @@ func (s *StopSuite) TestRunStreamCancelsOnFailure() {
 		})
 	}
 }
+
+// waitStub is a startWaiter. When ready, WaitForStart returns nil at once;
+// otherwise it waits like the real one until ctx ends or timeout passes.
+type waitStub struct {
+	ready bool
+}
+
+func (w waitStub) WaitForStart(ctx context.Context, timeout time.Duration) error {
+	if w.ready {
+		return nil
+	}
+
+	tCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	<-tCtx.Done()
+
+	return tCtx.Err()
+}
+
+type StartSuite struct {
+	suite.Suite
+}
+
+func TestStartSuite(t *testing.T) {
+	suite.Run(t, new(StartSuite))
+}
+
+// TestWaitForStream tells apart a signal (a normal stop, nil), a failed Start
+// (its error) and the start timeout (an error).
+func (s *StartSuite) TestWaitForStream() {
+	errStart := errors.New("start failed")
+	errSignal := errors.New("terminated signal received")
+
+	testCases := []struct {
+		name          string
+		ready         bool
+		signal        bool
+		startErr      error
+		expectedReady bool
+		expectedErr   error
+	}{
+		{name: "ready", ready: true, expectedReady: true},
+		{name: "signal", signal: true},
+		{name: "start failed", startErr: errStart, expectedErr: errStart},
+		{name: "timeout", expectedErr: context.DeadlineExceeded},
+		{name: "start failed, then signal", startErr: errStart, signal: true, expectedErr: errStart},
+	}
+
+	for _, tc := range testCases {
+		s.Run(tc.name, func() {
+			sigCtx, sigCancel := context.WithCancelCause(context.Background())
+			defer sigCancel(nil)
+
+			sysCtx, sysCancel := context.WithCancelCause(sigCtx)
+			defer sysCancel(nil)
+
+			if tc.startErr != nil {
+				sysCancel(tc.startErr)
+			}
+
+			if tc.signal {
+				sigCancel(errSignal)
+			}
+
+			actualReady, actualErr := waitForStream(sigCtx, sysCtx, waitStub{ready: tc.ready}, 50*time.Millisecond)
+
+			s.Equal(tc.expectedReady, actualReady)
+			if tc.expectedErr == nil {
+				s.NoError(actualErr)
+			} else {
+				s.ErrorIs(actualErr, tc.expectedErr)
+			}
+		})
+	}
+}

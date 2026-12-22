@@ -130,7 +130,7 @@ func run() error {
 		return streamErr
 	})
 
-	if err := waitForStream(sysCtx, walStream); err != nil {
+	if ready, err := waitForStream(sigCtx, sysCtx, walStream, startTimeout); !ready {
 		return err
 	}
 
@@ -156,20 +156,31 @@ func run() error {
 	return streamErr
 }
 
-// waitForStream waits up to startTimeout for the stream's cache to be warm. A
-// stream that failed to start ends ctx with its error as the cause, and that
-// error is returned instead of ctx's.
-func waitForStream(ctx context.Context, str *stream.Stream) error {
-	err := str.WaitForStart(ctx, startTimeout)
+// startWaiter is the part of *stream.Stream that waitForStream uses.
+type startWaiter interface {
+	WaitForStart(ctx context.Context, timeout time.Duration) error
+}
+
+// waitForStream waits up to timeout for the stream's cache to be warm. A
+// stream that failed to start ends sysCtx with its error as the cause, and that
+// error is returned instead of sysCtx's. A signal (sigCtx ending first) is a
+// normal stop: ready is false and err is nil.
+func waitForStream(sigCtx, sysCtx context.Context, str startWaiter, timeout time.Duration) (ready bool, err error) {
+	err = str.WaitForStart(sysCtx, timeout)
 	if err == nil {
-		return nil
+		return true, nil
 	}
 
-	if cause := context.Cause(ctx); cause != nil {
-		return cause
+	cause := context.Cause(sysCtx)
+	if sigCtx.Err() != nil && errors.Is(cause, context.Cause(sigCtx)) {
+		return false, nil
 	}
 
-	return err
+	if cause != nil {
+		return false, cause
+	}
+
+	return false, err
 }
 
 // runStream runs the stream's cache loop through start. If the loop ends with
