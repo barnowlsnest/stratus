@@ -82,6 +82,7 @@ type startConfig struct {
 	buffer       int
 	maxReadBytes int
 	maxReadBatch uint64
+	maxRange     uint64
 }
 
 // startWith writes cfg.preload straight to storage, then starts a stream over
@@ -98,6 +99,7 @@ func (s *StreamSuite) startWith(cfg startConfig) *started {
 		storage.WithDir(dir),
 		storage.WithDeduplicator(dedup.New(0)),
 		storage.WithMaxReadBatchSize(cfg.maxReadBatch),
+		storage.WithMaxRangeRecords(cfg.maxRange),
 	)
 	s.Require().NoError(err)
 
@@ -181,7 +183,7 @@ func (s *StreamSuite) TestGetStopsAtLastCached() {
 		expectedIDs []uint64
 	}{
 		{name: "range past the cache is clamped", fromID: 1, toID: 8, expectedIDs: []uint64{1, 2, 3, 4, 5}},
-		{name: "open end stops at the cache", fromID: 4, toID: 0, expectedIDs: []uint64{4, 5}},
+		{name: "end past the cache stops at the cache", fromID: 4, toID: 100, expectedIDs: []uint64{4, 5}},
 		{name: "range beyond the cache is out of bounds", fromID: 6, toID: 8, expectedErr: storage.ErrOutOfBounds},
 	}
 
@@ -345,7 +347,7 @@ func (s *StreamSuite) TestGetAppendsFromRecentRecords() {
 	// A read past the newest record fails and hands dst back, so a tail waiting
 	// for new records keeps its slice.
 	dst := []*storage.Record{prefix}
-	actual, err := str.stream.Get(context.Background(), 21, 0, dst)
+	actual, err := str.stream.Get(context.Background(), 21, 25, dst)
 	s.Require().ErrorIs(err, storage.ErrOutOfBounds)
 	s.Equal(dst, actual)
 }
@@ -553,4 +555,54 @@ func (s *StreamSuite) TestGetIgnoresBatchLimits() {
 	actual, err := str.stream.Get(context.Background(), 1, 10, nil)
 	s.Require().NoError(err)
 	s.Equal([]uint64{1, 2, 3, 4, 5, 6, 7, 8, 9, 10}, recordIDs(actual))
+}
+
+// Get refuses a range with a zero ID, or one that holds more than the max range
+// records once clamped to the cached window, and hands dst back untouched, so
+// a refused read never reads records into memory. Ranges within the limit are
+// read wherever the records are: IDs 1..6 are no longer in the LRU.
+func (s *StreamSuite) TestGetRangeLimit() {
+	str := s.startWith(startConfig{
+		preload:   s.newRecords(10),
+		capacity:  1024,
+		buffer:    1,
+		cacheSize: 4,
+		maxRange:  3,
+	})
+
+	prefix := &storage.Record{ID: 999}
+
+	tests := []struct {
+		expectedErr error
+		name        string
+		fromID      uint64
+		toID        uint64
+		expectedIDs []uint64
+	}{
+		{name: "evicted range of exactly the limit", fromID: 1, toID: 3, expectedIDs: []uint64{999, 1, 2, 3}},
+		{name: "cached range of exactly the limit", fromID: 8, toID: 10, expectedIDs: []uint64{999, 8, 9, 10}},
+		{name: "within limit once clamped", fromID: 9, toID: 50, expectedIDs: []uint64{999, 9, 10}},
+		{name: "one past the limit", fromID: 1, toID: 4, expectedErr: storage.ErrTooLongRangeToRead},
+		{name: "whole stream", fromID: 1, toID: ^uint64(0), expectedErr: storage.ErrTooLongRangeToRead},
+		{name: "zero start", fromID: 0, toID: 2, expectedErr: storage.ErrZeroRangeBound},
+		{name: "zero end", fromID: 9, toID: 0, expectedErr: storage.ErrZeroRangeBound},
+		{name: "zero start and end", fromID: 0, toID: 0, expectedErr: storage.ErrZeroRangeBound},
+	}
+
+	for _, tc := range tests {
+		s.Run(tc.name, func() {
+			dst := []*storage.Record{prefix}
+			actual, err := str.stream.Get(context.Background(), tc.fromID, tc.toID, dst)
+			if tc.expectedErr != nil {
+				s.Require().ErrorIs(err, tc.expectedErr)
+				s.Equal(dst, actual)
+				s.Equal(1, cap(actual))
+
+				return
+			}
+
+			s.Require().NoError(err)
+			s.Equal(tc.expectedIDs, recordIDs(actual))
+		})
+	}
 }

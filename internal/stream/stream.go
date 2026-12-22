@@ -376,13 +376,15 @@ func (s *Stream) Info() Info {
 }
 
 // Get appends the records fromID through toID to dst and returns the extended
-// slice. A caller reading repeatedly, like a tail, can pass the previous result
-// back as dst[:0] so each read does not allocate a new slice: with 512 tails
+// slice. Both IDs must be non-zero, and the range clamped to the cached window
+// must hold at most the storage's max range records (storage.ClampReadRange),
+// so a read never holds more than that many records, wherever they are read
+// from. A caller reading repeatedly can pass the previous result back as dst[:0] so each read does not allocate a new slice: with 512 tails
 // those slices were 68% of the bytes the stream allocated. On an error it
 // returns dst with its original length, so the caller keeps the slice: a tail
 // waiting for new records gets ErrOutOfBounds on every check.
 func (s *Stream) Get(ctx context.Context, fromID, toID uint64, dst []*storage.Record) ([]*storage.Record, error) {
-	first, last, err := s.storage.ClampRange(fromID, toID, s.firstID.Load(), s.lastCached.Load())
+	first, last, err := s.storage.ClampReadRange(fromID, toID, s.firstID.Load(), s.lastCached.Load())
 	if err != nil {
 		return dst, err
 	}

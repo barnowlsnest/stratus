@@ -15,7 +15,7 @@ const (
 	// callTimeout bounds a single command issued from the menu.
 	callTimeout = 5 * time.Second
 	// seedRecords is how much history the viewer shows on start.
-	seedRecords = 200
+	seedRecords = 128
 )
 
 func tickCmd() tea.Cmd {

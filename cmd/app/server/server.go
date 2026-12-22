@@ -349,6 +349,7 @@ func toStatus(err error) error {
 	case errors.Is(err, storage.ErrOutOfBounds):
 		return status.Error(codes.OutOfRange, err.Error())
 	case errors.Is(err, storage.ErrTooLongRangeToRead),
+		errors.Is(err, storage.ErrZeroRangeBound),
 		errors.Is(err, storage.ErrEmptyRecord),
 		errors.Is(err, storage.ErrNilRecord),
 		errors.Is(err, storage.ErrEmptyDedupKey):

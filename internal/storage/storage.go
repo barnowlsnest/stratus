@@ -14,7 +14,12 @@ import (
 	"github.com/barnowlsnest/stratus/internal/dedup"
 )
 
-const defaultReadBatchSize = 64
+const (
+	defaultReadBatchSize = 64
+	// DefaultMaxRangeRecords is the most records one ReadRange returns when
+	// WithMaxRangeRecords is not set.
+	DefaultMaxRangeRecords = 128
+)
 
 type (
 	Record struct {
@@ -28,6 +33,7 @@ type (
 
 	Storage struct {
 		maxReadBatchSize uint64
+		maxRangeRecords  uint64
 		// legacyLast is the last ID written before records had a header; see
 		// format.go.
 		legacyLast uint64
@@ -85,6 +91,14 @@ func WithDir(dir string) Option {
 func WithMaxReadBatchSize(size uint64) Option {
 	return func(s *Storage) {
 		s.maxReadBatchSize = size
+	}
+}
+
+// WithMaxRangeRecords sets the most records ClampReadRange lets one read
+// return; zero keeps DefaultMaxRangeRecords.
+func WithMaxRangeRecords(size uint64) Option {
+	return func(s *Storage) {
+		s.maxRangeRecords = size
 	}
 }
 
@@ -173,6 +187,27 @@ func (s *Storage) ClampBatch(fromID, toID, first, last uint64) (from, to uint64,
 
 	if to-from+1 > s.maxReadBatchSize {
 		to = from + s.maxReadBatchSize - 1
+	}
+
+	return from, to, nil
+}
+
+// ClampReadRange is ClampRange for a read returned whole, such as ReadRange's:
+// both IDs must be set (ErrZeroRangeBound), and a range that still holds more
+// than the max range records once clamped is refused (ErrTooLongRangeToRead)
+// instead of cut short, so no read holds more than that many records.
+func (s *Storage) ClampReadRange(fromID, toID, first, last uint64) (from, to uint64, err error) {
+	if fromID == 0 || toID == 0 {
+		return 0, 0, ErrZeroRangeBound
+	}
+
+	from, to, err = s.ClampRange(fromID, toID, first, last)
+	if err != nil {
+		return 0, 0, err
+	}
+
+	if to-from+1 > s.maxRangeRecords {
+		return 0, 0, ErrTooLongRangeToRead
 	}
 
 	return from, to, nil
@@ -559,6 +594,9 @@ func (s *Storage) validate() error {
 func (s *Storage) applyDefaults() {
 	if s.maxReadBatchSize == 0 {
 		s.maxReadBatchSize = defaultReadBatchSize
+	}
+	if s.maxRangeRecords == 0 {
+		s.maxRangeRecords = DefaultMaxRangeRecords
 	}
 	if s.clock.now == nil {
 		s.clock.now = time.Now

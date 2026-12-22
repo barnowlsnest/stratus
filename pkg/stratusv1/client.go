@@ -118,8 +118,11 @@ func (c *Client) Add(ctx context.Context, records []InputRecord) (AddResult, err
 	}, nil
 }
 
-// ReadRange returns records with IDs in the inclusive range [startID, endID].
-// A non-positive timeout leaves the read bounded only by ctx.
+// ReadRange returns records with IDs in the inclusive range [startID, endID],
+// trimmed to the stream. Both IDs must be non-zero, and the trimmed range must
+// hold at most the server's max_range_records (default 128); otherwise it fails
+// with codes.InvalidArgument. A non-positive timeout leaves the read bounded
+// only by ctx.
 func (c *Client) ReadRange(ctx context.Context, startID, endID uint64, timeout time.Duration) ([]OutputRecord, error) {
 	resp, err := c.svc.ReadRange(ctx, &pb.ReadRangeRequest{
 		StartId: startID,
