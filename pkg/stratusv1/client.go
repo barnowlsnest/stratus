@@ -136,19 +136,6 @@ func (c *Client) ReadRange(ctx context.Context, startID, endID uint64, timeout t
 	return fromProtoOutputRecords(resp.GetRecords()), nil
 }
 
-// ReadOffset returns up to maxRecords records starting at startID. A
-// non-positive timeout leaves the read bounded only by ctx. The channel buffers
-// at most 1024 records; read it while records arrive, and cancel ctx to stop
-// early. It does not report why the read ended; ReadOffsetTail does.
-func (c *Client) ReadOffset(ctx context.Context, startID, maxRecords uint64, timeout time.Duration) (<-chan OutputRecord, error) {
-	tail, err := c.ReadOffsetTail(ctx, startID, maxRecords, timeout)
-	if err != nil {
-		return nil, err
-	}
-
-	return tail.Records(), nil
-}
-
 // Tail is an open ReadOffset read. Records delivers its records; once that
 // channel is closed, Err reports why the read ended.
 type Tail struct {
@@ -166,9 +153,11 @@ func (t *Tail) Records() <-chan OutputRecord { return t.records }
 // what was asked or at its timeout. Call it only after Records is closed.
 func (t *Tail) Err() error { return t.err }
 
-// ReadOffsetTail is ReadOffset that also reports, through Tail.Err, why the
-// read ended.
-func (c *Client) ReadOffsetTail(ctx context.Context, startID, maxRecords uint64, timeout time.Duration) (*Tail, error) {
+// ReadOffset reads up to maxRecords records starting at startID. A
+// non-positive timeout leaves the read bounded only by ctx. Tail.Records
+// buffers at most 1024 records; read it while records arrive, and cancel ctx to
+// stop early. Once it is closed, Tail.Err reports why the read ended.
+func (c *Client) ReadOffset(ctx context.Context, startID, maxRecords uint64, timeout time.Duration) (*Tail, error) {
 	resp, err := c.svc.ReadOffset(ctx, &pb.ReadOffsetRequest{
 		StartId:    startID,
 		MaxRecords: maxRecords,

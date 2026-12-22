@@ -78,7 +78,7 @@ func seedCmd(ctx context.Context, client *stratusv1.Client, rng stratusv1.Range)
 // records it got, with the error that stopped it before endID, if any.
 func readSeed(ctx context.Context, client *stratusv1.Client, startID, endID uint64) ([]stratusv1.OutputRecord, error) {
 	// ReadOffset sends one record fewer than max_records.
-	tail, err := client.ReadOffsetTail(ctx, startID, endID-startID+2, callTimeout)
+	tail, err := client.ReadOffset(ctx, startID, endID-startID+2, callTimeout)
 	if err != nil {
 		return nil, err
 	}

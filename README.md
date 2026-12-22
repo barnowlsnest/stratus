@@ -286,15 +286,10 @@ added, err := c.Add(ctx, []stratusv1.InputRecord{
 // Bounded read.
 records, err := c.ReadRange(ctx, added.AddedRecords.Start, added.AddedRecords.End, 0)
 
-// Live tail: ReadOffset returns a channel closed when the stream ends.
-ch, err := c.ReadOffset(ctx, 1, 100, 30*time.Second)
-for r := range ch {
-    fmt.Println(r.ID, string(r.RawData))
-}
-
-// Live tail that also reports why it ended: Err is nil after a normal end,
-// UNAVAILABLE when the server shut down.
-tail, err := c.ReadOffsetTail(ctx, 1, 100, 30*time.Second)
+// Live tail: Records is closed when the read ends; Err is then nil after a
+// normal end, the server's status (UNAVAILABLE on shutdown, OUT_OF_RANGE, ...)
+// otherwise.
+tail, err := c.ReadOffset(ctx, 1, 100, 30*time.Second)
 if err != nil {
     return err
 }

@@ -169,9 +169,9 @@ func (s *ServerSuite) TestReadOffsetHugeMaxRecords() {
 	_, err := str.Add(context.Background(), s.newRecords(5))
 	s.Require().NoError(err)
 
-	ch, err := client.ReadOffset(context.Background(), 1, 1<<40, readOffsetWait)
+	tail, err := client.ReadOffset(context.Background(), 1, 1<<40, readOffsetWait)
 	s.Require().NoError(err)
-	s.Equal([]uint64{1, 2, 3, 4, 5}, s.receiveIDs(ch, 5))
+	s.Equal([]uint64{1, 2, 3, 4, 5}, s.receiveIDs(tail.Records(), 5))
 }
 
 // A tail starting further behind than one message can carry still receives
@@ -196,14 +196,14 @@ func (s *ServerSuite) TestReadOffsetCatchesUpFromFarBehind() {
 		s.Require().NoError(err)
 	}
 
-	ch, err := client.ReadOffset(context.Background(), 1, 1<<40, readOffsetWait)
+	tail, err := client.ReadOffset(context.Background(), 1, 1<<40, readOffsetWait)
 	s.Require().NoError(err)
 
 	expected := make([]uint64, 0, total)
 	for id := uint64(1); id <= total; id++ {
 		expected = append(expected, id)
 	}
-	s.Equal(expected, s.receiveIDs(ch, total))
+	s.Equal(expected, s.receiveIDs(tail.Records(), total))
 }
 
 // sizeSender is a ReadOffset stream that records how many records and encoded
@@ -326,9 +326,9 @@ func (s *ServerSuite) TestReadOffsetTailsNewRecords() {
 			// max_records of 11 sends IDs 1..10; see ReadOffset.
 			tails := make([]<-chan stratusv1.OutputRecord, 0, tc.tails)
 			for range tc.tails {
-				ch, readErr := client.ReadOffset(context.Background(), 1, 11, readOffsetWait)
+				tail, readErr := client.ReadOffset(context.Background(), 1, 11, readOffsetWait)
 				s.Require().NoError(readErr)
-				tails = append(tails, ch)
+				tails = append(tails, tail.Records())
 			}
 
 			// Every tail has read what existed and is waiting before more arrive.

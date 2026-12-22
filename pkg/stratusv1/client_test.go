@@ -93,11 +93,10 @@ func (s *ClientSuite) receive(tail *Tail) []uint64 {
 	}
 }
 
-// ReadOffsetTail delivers the records, then reports why the read ended: nil
-// when the server ended it normally, its status otherwise. ReadOffset used to
-// drop that error, so a caller could not tell a server shutdown from the
-// read's timeout.
-func (s *ClientSuite) TestReadOffsetTailErr() {
+// ReadOffset delivers the records, then reports why the read ended: nil when
+// the server ended it normally, its status otherwise. It used to drop that
+// error, so a failed read looked like a shorter, successful one.
+func (s *ClientSuite) TestReadOffsetErr() {
 	tests := []struct {
 		name         string
 		end          error
@@ -106,13 +105,14 @@ func (s *ClientSuite) TestReadOffsetTailErr() {
 		{name: "ended normally", end: nil, expectedCode: codes.OK},
 		{name: "server shut down", end: status.Error(codes.Unavailable, "shutting down"), expectedCode: codes.Unavailable},
 		{name: "out of range", end: status.Error(codes.OutOfRange, "out of bounds"), expectedCode: codes.OutOfRange},
+		{name: "unauthenticated", end: status.Error(codes.Unauthenticated, "bad token"), expectedCode: codes.Unauthenticated},
 	}
 
 	for _, tc := range tests {
 		s.Run(tc.name, func() {
 			client := s.serve(&endingServer{ids: []uint64{1, 2, 3}, end: tc.end})
 
-			tail, err := client.ReadOffsetTail(context.Background(), 1, 10, time.Minute)
+			tail, err := client.ReadOffset(context.Background(), 1, 10, time.Minute)
 			s.Require().NoError(err)
 
 			s.Equal([]uint64{1, 2, 3}, s.receive(tail))
@@ -127,13 +127,13 @@ func (s *ClientSuite) TestReadOffsetTailErr() {
 }
 
 // A read the caller cancels reports ctx's error.
-func (s *ClientSuite) TestReadOffsetTailCanceled() {
+func (s *ClientSuite) TestReadOffsetCanceled() {
 	client := s.serve(&endingServer{ids: []uint64{1}, end: nil})
 
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 
-	tail, err := client.ReadOffsetTail(ctx, 1, 10, time.Minute)
+	tail, err := client.ReadOffset(ctx, 1, 10, time.Minute)
 	if err != nil {
 		s.Equal(codes.Canceled, status.Code(err))
 		return
@@ -141,29 +141,4 @@ func (s *ClientSuite) TestReadOffsetTailCanceled() {
 
 	s.receive(tail)
 	s.Equal(codes.Canceled, status.Code(tail.Err()))
-}
-
-// ReadOffset still delivers the records and closes its channel when the read
-// ends, whatever the reason.
-func (s *ClientSuite) TestReadOffsetUnchanged() {
-	client := s.serve(&endingServer{ids: []uint64{1, 2}, end: status.Error(codes.Unavailable, "shutting down")})
-
-	ch, err := client.ReadOffset(context.Background(), 1, 10, time.Minute)
-	s.Require().NoError(err)
-
-	var actual []uint64
-	deadline := time.After(tailWait)
-	for done := false; !done; {
-		select {
-		case r, ok := <-ch:
-			if !ok {
-				done = true
-				break
-			}
-			actual = append(actual, r.ID)
-		case <-deadline:
-			s.FailNow("read did not end")
-		}
-	}
-	s.Equal([]uint64{1, 2}, actual)
 }

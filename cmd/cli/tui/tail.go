@@ -14,7 +14,7 @@ const (
 	tailBatch = 512
 	// tailTimeout is the server-side lifetime of one subscription.
 	tailTimeout = 5 * time.Minute
-	// tailRetry is the pause before resubscribing after an empty or failed read,
+	// tailRetry is the pause before resubscribing after a failed read,
 	// so a stream that rejects the cursor does not spin.
 	tailRetry = 500 * time.Millisecond
 )
@@ -40,39 +40,43 @@ func startTail(ctx context.Context, client *stratusv1.Client, startID uint64) <-
 		}
 
 		for ctx.Err() == nil {
-			read, err := client.ReadOffset(ctx, nextID, tailBatch, tailTimeout)
-			if err != nil {
-				if !emit(ctx, events, tailEvent{err: err}) || !pause(ctx, tailRetry) {
-					return
-				}
-
-				nextID = rewind(ctx, client, nextID)
-
+			err := follow(ctx, client, events, &nextID)
+			if ctx.Err() != nil {
+				return
+			}
+			if err == nil {
 				continue
 			}
 
-			var got bool
-			for record := range read {
-				got = true
-				nextID = record.ID + 1
-				if !emit(ctx, events, tailEvent{record: record}) {
-					return
-				}
+			// The read failed, most often because a delete left the cursor
+			// outside the stream: report it, back off and realign the cursor.
+			if !emit(ctx, events, tailEvent{err: err}) || !pause(ctx, tailRetry) {
+				return
 			}
 
-			// An immediately closed subscription means the cursor is outside the
-			// stream, most often after a delete: back off and realign it.
-			if !got {
-				if !pause(ctx, tailRetry) {
-					return
-				}
-
-				nextID = rewind(ctx, client, nextID)
-			}
+			nextID = rewind(ctx, client, nextID)
 		}
 	}()
 
 	return events
+}
+
+// follow runs one ReadOffset from *nextID, emits its records, moves *nextID
+// past each one, and returns why the read ended: nil after a normal end.
+func follow(ctx context.Context, client *stratusv1.Client, events chan<- tailEvent, nextID *uint64) error {
+	tail, err := client.ReadOffset(ctx, *nextID, tailBatch, tailTimeout)
+	if err != nil {
+		return err
+	}
+
+	for record := range tail.Records() {
+		*nextID = record.ID + 1
+		if !emit(ctx, events, tailEvent{record: record}) {
+			return ctx.Err()
+		}
+	}
+
+	return tail.Err()
 }
 
 func emit(ctx context.Context, events chan<- tailEvent, event tailEvent) bool {

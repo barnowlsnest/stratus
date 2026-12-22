@@ -139,12 +139,14 @@ func (s *AuthSuite) TestClientTokenEndToEnd() {
 			_, err = client.GetStreamInfo(context.Background())
 			s.Equal(tc.expected, status.Code(err))
 
-			// Streaming RPCs are gated too: an unauthenticated stream ends without records.
-			ch, err := client.ReadOffset(context.Background(), 1, 1, 0)
+			// Streaming RPCs are gated too: an unauthenticated stream ends without
+			// records, and its status reaches the caller.
+			tail, err := client.ReadOffset(context.Background(), 1, 1, 0)
 			s.Require().NoError(err)
-			for range ch {
+			for range tail.Records() {
 				s.Fail("unexpected record")
 			}
+			s.Equal(tc.expected, status.Code(tail.Err()))
 		})
 	}
 }
