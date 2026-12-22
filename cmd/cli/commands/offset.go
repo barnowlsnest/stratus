@@ -54,7 +54,7 @@ func runOffsetFunc(client *stratusv1.Client) func(cmd *cobra.Command, args []str
 			return err
 		}
 
-		tail, err := client.ReadOffsetTail(ctx, startID, maxRecords, t)
+		tail, err := client.ReadOffset(ctx, startID, maxRecords, t)
 		if err != nil {
 			return err
 		}
