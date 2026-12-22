@@ -315,28 +315,32 @@ built it.
 
 Settings come from flags or environment variables of the same name (uppercased).
 
-| Name                   | Default     | Meaning                                                                                                                    |
-|------------------------|-------------|----------------------------------------------------------------------------------------------------------------------------|
-| `host`                 | `127.0.0.1` | listen host                                                                                                                |
-| `port`                 | `8000`      | listen port                                                                                                                |
-| `wal_dir`              | —           | WAL segment directory (required)                                                                                           |
-| `log_level`            | `info`      | log level                                                                                                                  |
-| `dedup_window`         | `1m`        | how long a dedup key is remembered, including across a restart                                                             |
-| `shutdown_timeout`     | `30s`       | on SIGINT/SIGTERM, how long open RPCs may run before the server forces a stop; tails end at once with `UNAVAILABLE`        |
-| `cache_size`           | `4096`      | LRU capacity in records                                                                                                    |
-| `subscriber_buffer`    | `1024`      | records the WAL follower can queue for the cache, and the newest records tails read without the LRU lock                   |
-| `wal_batch_size`       | `16`        | WAL records per fsync batch                                                                                                |
-| `wal_max_segment_size` | `64MB`      | segment size before rotation                                                                                               |
-| `wal_max_record_size`  | `8MB`       | largest single record the WAL accepts; gRPC's default 4 MiB receive limit applies first, so `Add` rejects a 4 MiB record    |
-| `max_batch_read_size`  | `1024`      | most records in one `ReadOffset` message                                                                                   |
-| `max_range_records`    | `128`       | most records one `ReadRange` returns; a longer range is `INVALID_ARGUMENT`; `0` or below keeps the default                 |
-| `max_read_bytes`       | `32000`     | most encoded bytes in one `ReadOffset` message; see [Tail message size](#tail-message-size)                                |
-| `auth_token`           | —           | bearer token every RPC must carry; env `AUTH_TOKEN` only, no flag; optional                                                |
-| `tls_cert_file`        | —           | PEM certificate; enables TLS together with `tls_key_file`                                                                  |
-| `tls_key_file`         | —           | PEM private key; enables TLS together with `tls_cert_file`                                                                 |
-| `pprof_addr`           | —           | pprof HTTP listen address, e.g. `127.0.0.1:6060`; empty disables it; no auth or TLS; see [Profiling](#profiling)           |
-| `pprof_block_rate`     | `0`         | `runtime.SetBlockProfileRate` value; `0` disables block profiling                                                          |
-| `pprof_mutex_fraction` | `0`         | `runtime.SetMutexProfileFraction` value; `0` disables mutex profiling                                                      |
+| Name                      | Default     | Meaning                                                                                                                      |
+|---------------------------|-------------|------------------------------------------------------------------------------------------------------------------------------|
+| `host`                    | `127.0.0.1` | listen host                                                                                                                  |
+| `port`                    | `8000`      | listen port                                                                                                                  |
+| `wal_dir`                 | —           | WAL segment directory (required)                                                                                             |
+| `log_level`               | `info`      | log level                                                                                                                    |
+| `dedup_window`            | `1m`        | how long a dedup key is remembered, including across a restart                                                               |
+| `shutdown_timeout`        | `30s`       | on SIGINT/SIGTERM, how long open RPCs may run before the server forces a stop; tails end at once with `UNAVAILABLE`          |
+| `cache_size`              | `4096`      | LRU capacity in records                                                                                                      |
+| `subscriber_buffer`       | `1024`      | records the WAL follower can queue for the cache, and the newest records tails read without the LRU lock                     |
+| `wal_batch_size`          | `16`        | WAL records per fsync batch                                                                                                  |
+| `wal_max_segment_size`    | `64MB`      | segment size before rotation                                                                                                 |
+| `wal_max_record_size`     | `8MB`       | largest single record the WAL accepts; gRPC's default 4 MiB receive limit applies first, so `Add` rejects a 4 MiB record     |
+| `max_batch_read_size`     | `1024`      | most records in one `ReadOffset` message                                                                                     |
+| `max_range_records`       | `128`       | most records one `ReadRange` returns; a longer range is `INVALID_ARGUMENT`; `0` or below keeps the default                   |
+| `max_read_bytes`          | `32000`     | most encoded bytes in one `ReadOffset` message; see [Tail message size](#tail-message-size)                                  |
+| `max_concurrent_streams`  | `4096`      | most simultaneous gRPC streams per connection (e.g. `ReadOffset` tails); `0` or below keeps the default                      |
+| `grpc_keepalive_time`     | `2m`        | idle time before the server pings a connection, so NATs and load balancers keep long-lived tails open; `0` keeps the default |
+| `grpc_keepalive_timeout`  | `20s`       | how long the server waits for a keepalive ping ack before closing the connection; `0` or below keeps the default             |
+| `grpc_keepalive_min_time` | `5s`        | shortest client keepalive ping interval the server accepts (enforcement policy); `0` or below keeps the default              |
+| `auth_token`              | —           | bearer token every RPC must carry; env `AUTH_TOKEN` only, no flag; optional                                                  |
+| `tls_cert_file`           | —           | PEM certificate; enables TLS together with `tls_key_file`                                                                    |
+| `tls_key_file`            | —           | PEM private key; enables TLS together with `tls_cert_file`                                                                   |
+| `pprof_addr`              | —           | pprof HTTP listen address, e.g. `127.0.0.1:6060`; empty disables it; no auth or TLS; see [Profiling](#profiling)             |
+| `pprof_block_rate`        | `0`         | `runtime.SetBlockProfileRate` value; `0` disables block profiling                                                            |
+| `pprof_mutex_fraction`    | `0`         | `runtime.SetMutexProfileFraction` value; `0` disables mutex profiling                                                        |
 
 ### Security
 
