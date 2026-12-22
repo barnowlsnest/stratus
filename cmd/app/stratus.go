@@ -130,30 +130,39 @@ func run() error {
 		return streamErr
 	})
 
-	if ready, err := waitForStream(sigCtx, sysCtx, walStream, startTimeout); !ready {
+	// On a signal before the stream is ready, nothing is served: run still waits
+	// below for the shutdown and the cache load to end before the WAL closes.
+	ready, err := waitForStream(sigCtx, sysCtx, walStream, startTimeout)
+	if err != nil {
 		return err
 	}
 
-	appLogger.Info("stream is ready")
-
-	g.Go(func() error {
-		appLogger.Info("grpc: serving", logger.Field{Key: addrField, Value: addr})
-		defer sysCancel(nil)
-		return grpcServer.Serve(lis)
-	})
+	if ready {
+		g.Go(func() error {
+			appLogger.Info("stream is ready")
+			appLogger.Info("grpc: serving", logger.Field{Key: addrField, Value: addr})
+			defer sysCancel(nil)
+			return grpcServer.Serve(lis)
+		})
+	}
 
 	if err := g.Wait(); err != nil {
 		appLogger.Error(fmt.Sprintf("app error: %s", err.Error()))
 	}
 
+	stopWALStream(walStream, appLogger)
+
+	// A failed live feed exits non-zero, so a supervisor restarts the process.
+	return streamErr
+}
+
+// stopWALStream stops the stream, waiting up to stopTimeout for Start to return.
+func stopWALStream(str *stream.Stream, appLogger *logger.Logger) {
 	stopCtx, stopCancel := context.WithTimeout(context.Background(), stopTimeout)
 	defer stopCancel()
 
 	appLogger.Info("stoping the stream: ", logger.Field{Key: timeoutField, Value: stopTimeout.String()})
-	walStream.Stop(stopCtx)
-
-	// A failed live feed exits non-zero, so a supervisor restarts the process.
-	return streamErr
+	str.Stop(stopCtx)
 }
 
 // startWaiter is the part of *stream.Stream that waitForStream uses.
