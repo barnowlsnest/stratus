@@ -345,15 +345,20 @@ func (s *StopSuite) TestStopEndsTailBlockedInSend() {
 }
 
 // A cache loop that fails shuts the server down with its error as the cause,
-// and run returns that error; one that stops normally cancels nothing.
+// and run returns that error; one that stops normally cancels nothing. A cache
+// load cut short by a stop returns context.Canceled, which is a normal stop.
 func (s *StopSuite) TestRunStreamCancelsOnFailure() {
 	failure := errors.New("feed failed")
 	tests := []struct {
 		name     string
 		startErr error
+		stopped  bool
+		expected error
 	}{
-		{name: "feed failed", startErr: failure},
+		{name: "feed failed", startErr: failure, expected: failure},
 		{name: "stopped", startErr: nil},
+		{name: "cache load cut short by a stop", startErr: context.Canceled, stopped: true},
+		{name: "canceled error without a stop", startErr: context.Canceled, expected: context.Canceled},
 	}
 
 	for _, tc := range tests {
@@ -361,15 +366,96 @@ func (s *StopSuite) TestRunStreamCancelsOnFailure() {
 			ctx, cancel := context.WithCancelCause(context.Background())
 			defer cancel(nil)
 
-			actual := runStream(context.Background(), func(context.Context) error { return tc.startErr }, cancel)
+			streamCtx, streamCancel := context.WithCancel(context.Background())
+			defer streamCancel()
+			if tc.stopped {
+				streamCancel()
+			}
 
-			if tc.startErr == nil {
+			actual := runStream(streamCtx, func(context.Context) error { return tc.startErr }, cancel)
+
+			if tc.expected == nil {
 				s.NoError(actual)
 				s.NoError(ctx.Err())
 				return
 			}
-			s.ErrorIs(actual, tc.startErr)
-			s.ErrorIs(context.Cause(ctx), tc.startErr)
+			s.ErrorIs(actual, tc.expected)
+			s.ErrorIs(context.Cause(ctx), tc.expected)
+		})
+	}
+}
+
+// waitStub is a startWaiter. When ready, WaitForStart returns nil at once;
+// otherwise it waits like the real one until ctx ends or timeout passes.
+type waitStub struct {
+	ready bool
+}
+
+func (w waitStub) WaitForStart(ctx context.Context, timeout time.Duration) error {
+	if w.ready {
+		return nil
+	}
+
+	tCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	<-tCtx.Done()
+
+	return tCtx.Err()
+}
+
+type StartSuite struct {
+	suite.Suite
+}
+
+func TestStartSuite(t *testing.T) {
+	suite.Run(t, new(StartSuite))
+}
+
+// TestWaitForStream tells apart a signal (a normal stop, nil), a failed Start
+// (its error) and the start timeout (an error).
+func (s *StartSuite) TestWaitForStream() {
+	errStart := errors.New("start failed")
+	errSignal := errors.New("terminated signal received")
+
+	testCases := []struct {
+		name          string
+		ready         bool
+		signal        bool
+		startErr      error
+		expectedReady bool
+		expectedErr   error
+	}{
+		{name: "ready", ready: true, expectedReady: true},
+		{name: "signal", signal: true},
+		{name: "start failed", startErr: errStart, expectedErr: errStart},
+		{name: "timeout", expectedErr: context.DeadlineExceeded},
+		{name: "start failed, then signal", startErr: errStart, signal: true, expectedErr: errStart},
+	}
+
+	for _, tc := range testCases {
+		s.Run(tc.name, func() {
+			sigCtx, sigCancel := context.WithCancelCause(context.Background())
+			defer sigCancel(nil)
+
+			sysCtx, sysCancel := context.WithCancelCause(sigCtx)
+			defer sysCancel(nil)
+
+			if tc.startErr != nil {
+				sysCancel(tc.startErr)
+			}
+
+			if tc.signal {
+				sigCancel(errSignal)
+			}
+
+			actualReady, actualErr := waitForStream(sigCtx, sysCtx, waitStub{ready: tc.ready}, 50*time.Millisecond)
+
+			s.Equal(tc.expectedReady, actualReady)
+			if tc.expectedErr == nil {
+				s.NoError(actualErr)
+			} else {
+				s.ErrorIs(actualErr, tc.expectedErr)
+			}
 		})
 	}
 }

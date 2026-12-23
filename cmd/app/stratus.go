@@ -130,18 +130,37 @@ func run() error {
 		return streamErr
 	})
 
-	if err := waitForStream(sysCtx, walStream); err != nil {
-		return err
+	// If the stream never got ready (a signal, a failed Start or the start
+	// timeout), nothing is served, but run still waits below for the shutdown
+	// and the cache load to end, so the WAL never closes under the load.
+	ready, startErr := waitForStream(sigCtx, sysCtx, walStream, startTimeout)
+	if ready {
+		g.Go(func() error {
+			appLogger.Info("stream is ready")
+			appLogger.Info("grpc: serving", logger.Field{Key: addrField, Value: addr})
+			defer sysCancel(nil)
+			return grpcServer.Serve(lis)
+		})
+	} else {
+		// The start timeout has not ended sysCtx yet; a signal or a failed
+		// Start has, and this is then a no-op.
+		sysCancel(startErr)
 	}
 
-	appLogger.Info("stream is ready")
+	waitAndStop(&g, walStream, appLogger)
 
-	g.Go(func() error {
-		appLogger.Info("grpc: serving", logger.Field{Key: addrField, Value: addr})
-		defer sysCancel(nil)
-		return grpcServer.Serve(lis)
-	})
+	// A signal before the stream got ready is a normal stop: startErr is nil.
+	if !ready {
+		return startErr
+	}
 
+	// A failed live feed exits non-zero, so a supervisor restarts the process.
+	return streamErr
+}
+
+// waitAndStop waits for the errgroup's goroutines, logging their error, then
+// stops the stream, waiting up to stopTimeout for Start to return.
+func waitAndStop(g *errgroup.Group, str *stream.Stream, appLogger *logger.Logger) {
 	if err := g.Wait(); err != nil {
 		appLogger.Error(fmt.Sprintf("app error: %s", err.Error()))
 	}
@@ -150,32 +169,45 @@ func run() error {
 	defer stopCancel()
 
 	appLogger.Info("stoping the stream: ", logger.Field{Key: timeoutField, Value: stopTimeout.String()})
-	walStream.Stop(stopCtx)
-
-	// A failed live feed exits non-zero, so a supervisor restarts the process.
-	return streamErr
+	str.Stop(stopCtx)
 }
 
-// waitForStream waits up to startTimeout for the stream's cache to be warm. A
-// stream that failed to start ends ctx with its error as the cause, and that
-// error is returned instead of ctx's.
-func waitForStream(ctx context.Context, str *stream.Stream) error {
-	err := str.WaitForStart(ctx, startTimeout)
+// startWaiter is the part of *stream.Stream that waitForStream uses.
+type startWaiter interface {
+	WaitForStart(ctx context.Context, timeout time.Duration) error
+}
+
+// waitForStream waits up to timeout for the stream's cache to be warm. A
+// stream that failed to start ends sysCtx with its error as the cause, and that
+// error is returned instead of sysCtx's. A signal (sigCtx ending first) is a
+// normal stop: ready is false and err is nil.
+func waitForStream(sigCtx, sysCtx context.Context, str startWaiter, timeout time.Duration) (ready bool, err error) {
+	err = str.WaitForStart(sysCtx, timeout)
 	if err == nil {
-		return nil
+		return true, nil
 	}
 
-	if cause := context.Cause(ctx); cause != nil {
-		return cause
+	cause := context.Cause(sysCtx)
+	if sigCtx.Err() != nil && errors.Is(cause, context.Cause(sigCtx)) {
+		return false, nil
 	}
 
-	return err
+	if cause != nil {
+		return false, cause
+	}
+
+	return false, err
 }
 
 // runStream runs the stream's cache loop through start. If the loop ends with
-// an error, cancel shuts the server down with that error as the cause.
+// an error, cancel shuts the server down with that error as the cause. A cache
+// load cut short because ctx was canceled is a normal stop, not an error.
 func runStream(ctx context.Context, start func(context.Context) error, cancel context.CancelCauseFunc) error {
 	err := start(ctx)
+	if errors.Is(err, context.Canceled) && ctx.Err() != nil {
+		return nil
+	}
+
 	if err != nil {
 		cancel(err)
 	}
