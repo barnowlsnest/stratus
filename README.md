@@ -393,7 +393,6 @@ task go-build-app             # runs sanity (fmt, vet, lint, test), then builds 
 task go-build-cli             # same, for ./dist/cli/stratuscli
 task go-build-cli-dist        # same, cross-built to ./dist/cli/stratuscli-{linux-amd64,linux-arm64,darwin-arm64}
 task sanity                   # fmt, vet, lint, test
-task loadbench                # production go/no-go load grades + pprof (not in sanity)
 task buf-gen                  # regenerate gRPC code from proto
 task buf-build                # update proto deps and build the descriptor set
 task docker-build             # build the server image (app.Dockerfile)
