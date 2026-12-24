@@ -8,11 +8,15 @@ import (
 	"sync"
 	"time"
 
+	"github.com/barnowlsnest/go-logslib/v2/pkg/logger"
 	"github.com/barnowlsnest/go-logslib/v2/pkg/sharedlog"
 	"github.com/barnowlsnest/go-wallib/pkg/wal"
 
 	"github.com/barnowlsnest/stratus/internal/dedup"
+	"github.com/barnowlsnest/stratus/internal/recovery"
 )
+
+const stackField = "stack"
 
 const (
 	defaultReadBatchSize = 64
@@ -44,6 +48,13 @@ type (
 		// after New.
 		clock  writeClock
 		subsWG sync.WaitGroup
+		// failed ends, with the panic as its cause, when a panic on the WAL
+		// writer goroutine may have left the dedup keys half-updated. It ends
+		// every subscription with that cause, and Prepare then writes nothing.
+		failed *failure
+		// beforeSend, when set, runs in the subscription goroutine on every
+		// record before it is sent. Only tests set it.
+		beforeSend func(*Record)
 	}
 
 	BatchWriteResult struct {
@@ -66,6 +77,10 @@ type (
 		keep         []bool
 		duplicates   uint64
 		writtenBytes uint64
+		// failed is the Storage's; err is why Prepare wrote nothing:
+		// the panic it recovered, or the storage's earlier failure.
+		failed *failure
+		err    error
 	}
 )
 
@@ -91,6 +106,13 @@ func WithDir(dir string) Option {
 func WithMaxReadBatchSize(size uint64) Option {
 	return func(s *Storage) {
 		s.maxReadBatchSize = size
+	}
+}
+
+// WithClock sets the clock that stamps written records; nil keeps time.Now.
+func WithClock(now func() time.Time) Option {
+	return func(s *Storage) {
+		s.clock.now = now
 	}
 }
 
@@ -123,6 +145,7 @@ func New(ctx context.Context, opts ...Option) (*Storage, error) {
 	}
 
 	s.applyDefaults()
+	s.failed = newFailure()
 
 	legacyLast, err := loadLegacyLast(s.dir, s.wal.LastLSN())
 	if err != nil {
@@ -230,6 +253,7 @@ func (s *Storage) Write(ctx context.Context, records []*Record) (*BatchWriteResu
 		clock:    &s.clock,
 		keys:     make([]uint64, len(records)),
 		payloads: make([][]byte, len(records)),
+		failed:   s.failed,
 	}
 	for i, record := range records {
 		if err := record.validate(); err != nil {
@@ -245,6 +269,11 @@ func (s *Storage) Write(ctx context.Context, records []*Record) (*BatchWriteResu
 		return nil, err
 	}
 
+	// The WAL returns after the writer has run Prepare, so its err is set.
+	if hook.err != nil {
+		return nil, hook.err
+	}
+
 	return &BatchWriteResult{
 		DuplicatesCount: hook.duplicates,
 		WrittenCount:    uint64(len(ids)),
@@ -257,7 +286,32 @@ func (s *Storage) Write(ctx context.Context, records []*Record) (*BatchWriteResu
 // the duplicates and sets the write time of the kept records. Since the writer
 // handles one request at a time, two writes with the same key cannot both pass,
 // and write times never go back as record IDs go up.
-func (h *dedupHook) Prepare() []bool {
+//
+// A panic in Prepare writes none of the batch and fails the storage (see
+// Storage.failed): the dedup keys may be half-updated, and the restart that
+// follows rebuilds them from the WAL. Once the storage has failed, Prepare
+// writes nothing, including a batch already waiting behind the one that
+// panicked. It checks here, on the writer goroutine, so no batch prepared after
+// the panic slips through.
+func (h *dedupHook) Prepare() (keep []bool) {
+	if err := h.failed.Err(); err != nil {
+		h.err = err
+		h.keep = make([]bool, len(h.keys))
+
+		return h.keep
+	}
+
+	defer func() {
+		if v := recover(); v != nil {
+			stack, err := recovery.Error(v)
+			sharedlog.Error(fmt.Errorf("storage: dedup hook: %w", err), logger.StringField(stackField, stack))
+			h.err = err
+			h.keep = make([]bool, len(h.keys))
+			keep = h.keep
+			h.failed.set(err)
+		}
+	}()
+
 	h.keep = make([]bool, len(h.keys))
 	h.dup.TryAll(h.keys, h.keep)
 
@@ -504,8 +558,9 @@ func (sub *Subscription) Records() <-chan *Record {
 	return sub.records
 }
 
-// Err reports why the feed ended: a record that cannot be decoded or a follower
-// error. It is nil when the subscription's context was canceled, which is a
+// Err reports why the feed ended: a record that cannot be decoded, a follower
+// error, a panic in the feed, or the storage's failure after a panic on the WAL
+// writer goroutine (both wrap recovery.ErrPanic). It is nil when the subscription's context was canceled, which is a
 // normal stop. Call it only after Records is closed.
 func (sub *Subscription) Err() error {
 	return sub.err
@@ -526,40 +581,75 @@ func (s *Storage) Subscribe(ctx context.Context, fromID uint64, buffer int) (*Su
 		// Err is set before the channel closes, so a reader that saw it closed
 		// sees the error.
 		defer close(sub.records)
-		// Records already hands out a fresh copy of each payload, and ranging
-		// over it directly avoids RecordsChan's extra goroutine and channel hop.
-		for lsn, payload := range f.Records(ctx) {
-			r, _, err := s.decode(lsn, payload)
-			if err != nil {
-				sharedlog.Error(err)
-				sub.err = err
+		sub.err = s.follow(ctx, f, sub.records)
+	})
 
-				break
-			}
+	return sub, nil
+}
 
-			// A full channel nobody reads must not keep the feed alive past ctx:
-			// stopping it by canceling ctx is a normal stop, so Err stays nil.
-			select {
-			case sub.records <- r:
-				continue
-			case <-ctx.Done():
-			}
-
-			break
+// follow sends what f reads to records until ctx is done or the feed fails,
+// then closes f. It returns why the feed ended (see Subscription.Err): nil on
+// a normal stop, a recovered panic, a decode or follower error, or the
+// storage's failure (see Storage.failed), which ends the feed as a cancel would.
+func (s *Storage) follow(ctx context.Context, f *wal.Follower, records chan<- *Record) (err error) {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	go func() {
+		select {
+		case <-s.failed.Done():
+			cancel()
+		case <-ctx.Done():
 		}
+	}()
 
+	// Runs after the recover below, so f is closed after a panic too.
+	defer func() {
 		if errClose := f.Close(); errClose != nil {
 			sharedlog.Error(errClose)
 		}
 		if errFollower := followerFailure(f.Err()); errFollower != nil {
 			sharedlog.Error(errFollower)
-			if sub.err == nil {
-				sub.err = errFollower
+			if err == nil {
+				err = errFollower
 			}
 		}
-	})
+		if err == nil {
+			err = s.failed.Err()
+		}
+	}()
 
-	return sub, nil
+	defer func() {
+		if v := recover(); v != nil {
+			stack, panicErr := recovery.Error(v)
+			sharedlog.Error(fmt.Errorf("storage: subscription: %w", panicErr), logger.StringField(stackField, stack))
+			err = panicErr
+		}
+	}()
+
+	// Records already hands out a fresh copy of each payload, and ranging
+	// over it directly avoids RecordsChan's extra goroutine and channel hop.
+	for lsn, payload := range f.Records(ctx) {
+		r, _, errDecode := s.decode(lsn, payload)
+		if errDecode != nil {
+			sharedlog.Error(errDecode)
+
+			return errDecode
+		}
+
+		if s.beforeSend != nil {
+			s.beforeSend(r)
+		}
+
+		// A full channel nobody reads must not keep the feed alive past ctx:
+		// stopping it by canceling ctx is a normal stop, so Err stays nil.
+		select {
+		case records <- r:
+		case <-ctx.Done():
+			return nil
+		}
+	}
+
+	return nil
 }
 
 func (s *Storage) Range() (first, last uint64) {

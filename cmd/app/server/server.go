@@ -6,6 +6,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/barnowlsnest/go-wallib/pkg/wal"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -353,7 +354,8 @@ func toStatus(err error) error {
 		errors.Is(err, storage.ErrZeroRangeBound),
 		errors.Is(err, storage.ErrEmptyRecord),
 		errors.Is(err, storage.ErrNilRecord),
-		errors.Is(err, storage.ErrEmptyDedupKey):
+		errors.Is(err, storage.ErrEmptyDedupKey),
+		errors.Is(err, wal.ErrRecordTooLarge):
 		return status.Error(codes.InvalidArgument, err.Error())
 	case errors.Is(err, stream.ErrAllSkipped):
 		return status.Error(codes.AlreadyExists, err.Error())
@@ -365,6 +367,8 @@ func toStatus(err error) error {
 	case errors.Is(err, context.DeadlineExceeded):
 		return status.Error(codes.DeadlineExceeded, err.Error())
 	default:
-		return status.Error(codes.Internal, err.Error())
+		// The client learns nothing about the server from an error it cannot act
+		// on; the recovery interceptors log the cause.
+		return &internalError{cause: err}
 	}
 }

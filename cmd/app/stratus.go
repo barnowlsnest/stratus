@@ -309,14 +309,11 @@ func newGRPCServer(cfg *config.Config, appLogger *logger.Logger) (*grpc.Server, 
 		appLogger.Warn("grpc: TLS disabled, traffic (including the auth token) is plaintext")
 	}
 
-	if cfg.AuthToken != "" {
-		opts = append(opts,
-			grpc.UnaryInterceptor(server.UnaryAuthInterceptor(cfg.AuthToken)),
-			grpc.StreamInterceptor(server.StreamAuthInterceptor(cfg.AuthToken)),
-		)
-	} else {
+	if cfg.AuthToken == "" {
 		appLogger.Warn("grpc: authentication disabled, set AUTH_TOKEN to require it")
 	}
+
+	unary, streaming := serverInterceptors(cfg.AuthToken, appLogger)
 
 	// Keepalive and a stream cap: idle ReadOffset streams otherwise die behind
 	// NAT/LBs, and unbounded concurrent streams let watcher fan-out grow without limit.
@@ -330,9 +327,27 @@ func newGRPCServer(cfg *config.Config, appLogger *logger.Logger) (*grpc.Server, 
 			PermitWithoutStream: true,
 		}),
 		grpc.MaxConcurrentStreams(uint32(cfg.MaxConcurrentStreams)), //nolint:gosec // config-validated positive int
+		grpc.ChainUnaryInterceptor(unary...),
+		grpc.ChainStreamInterceptor(streaming...),
 	)
 
 	return grpc.NewServer(opts...), nil
+}
+
+// serverInterceptors returns the gRPC interceptors in the order they run.
+// Recovery runs first, so a panic anywhere in an RPC, the auth check included,
+// fails only that RPC. The auth check runs only when token is set.
+func serverInterceptors(
+	token string, appLogger *logger.Logger,
+) (unary []grpc.UnaryServerInterceptor, streaming []grpc.StreamServerInterceptor) {
+	unary = []grpc.UnaryServerInterceptor{server.UnaryRecoveryInterceptor(appLogger)}
+	streaming = []grpc.StreamServerInterceptor{server.StreamRecoveryInterceptor(appLogger)}
+	if token != "" {
+		unary = append(unary, server.UnaryAuthInterceptor(token))
+		streaming = append(streaming, server.StreamAuthInterceptor(token))
+	}
+
+	return unary, streaming
 }
 
 func newWAL(appCfg *config.Config, appLogger *logger.Logger) (*wal.WAL, error) {

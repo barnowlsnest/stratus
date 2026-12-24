@@ -1,6 +1,6 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 440" width="1000" height="440" role="img" aria-labelledby="t d">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 506" width="1000" height="506" role="img" aria-labelledby="t d">
   <title id="t">Stratus architecture</title>
-  <desc id="d">Clients (stratuscli, the Go client, any gRPC client) call the stratus process over gRPC with optional TLS and bearer token. Inside the process the layers are cmd/app/server, internal/stream, internal/storage with internal/dedup, and go-wallib, which writes segment files to WAL_DIR.</desc>
+  <desc id="d">Clients (stratuscli, the Go client, any gRPC client) call the stratus process over gRPC with optional TLS and bearer token. Inside the process the layers are cmd/app/server, with its recovery and auth interceptors, internal/stream, internal/storage with internal/dedup, and go-wallib, which writes segment files to WAL_DIR. internal/recovery, used by the server, stream and storage, turns a recovered panic into an error and its stack.</desc>
   <style>
     .bg    { fill: #ffffff; stroke: #d0d7de; }
     .box   { fill: #f6f8fa; stroke: #d0d7de; stroke-width: 1.5; }
@@ -17,6 +17,7 @@
     .ahead { fill: #2563eb; }
     .acall { fill: #8c959f; }
     .aio   { fill: #d97706; }
+    .xcut  { stroke-dasharray: 5 4; }
     @media (prefers-color-scheme: dark) {
       .bg    { fill: #0d1117; stroke: #30363d; }
       .box   { fill: #161b22; stroke: #30363d; }
@@ -45,7 +46,7 @@
     </marker>
   </defs>
 
-  <rect class="bg" x="0.5" y="0.5" width="999" height="439" rx="12"/>
+  <rect class="bg" x="0.5" y="0.5" width="999" height="505" rx="12"/>
 
   <text class="head" x="30" y="46">Stratus architecture</text>
   <text class="sub" x="30" y="70">one gRPC service, strictly layered over an append-only write-ahead log</text>
@@ -73,12 +74,12 @@
   <text class="tag" x="30" y="384">gRPC · TLS · bearer token</text>
 
   <!-- process -->
-  <rect class="proc" x="290" y="90" width="520" height="300" rx="10"/>
+  <rect class="proc" x="290" y="90" width="520" height="366" rx="10"/>
   <text class="tag" x="306" y="110">stratus process</text>
 
   <rect class="box" x="310" y="120" width="480" height="52" rx="6"/>
   <text class="title" x="326" y="142">cmd/app/server</text>
-  <text class="body" x="326" y="161">gRPC handlers · auth &amp; TLS · timeout clamping · errors → codes</text>
+  <text class="body" x="326" y="161">gRPC handlers · panic recovery · auth &amp; TLS · timeouts · errors → codes</text>
 
   <rect class="box" x="310" y="186" width="480" height="52" rx="6"/>
   <text class="title" x="326" y="208">internal/stream</text>
@@ -95,6 +96,10 @@
   <rect class="box" x="310" y="318" width="480" height="52" rx="6"/>
   <text class="title" x="326" y="340">go-wallib</text>
   <text class="body" x="326" y="359">append · read · follow · truncate + cut offset</text>
+
+  <rect class="box xcut" x="310" y="384" width="480" height="52" rx="6"/>
+  <text class="title" x="326" y="406">internal/recovery</text>
+  <text class="body" x="326" y="425">recovered panic → error + stack · used by server, stream and storage</text>
 
   <g>
     <path class="call" d="M590,172 V184" marker-end="url(#a-call)"/>
@@ -113,5 +118,5 @@
   <text class="title" x="910" y="334" text-anchor="middle">WAL_DIR</text>
   <text class="body" x="910" y="354" text-anchor="middle">segment files</text>
 
-  <text class="body" x="30" y="424">wired bottom-up in cmd/app/stratus.go · an errgroup runs signal handling, stream.Start and grpc.Serve</text>
+  <text class="body" x="30" y="490">wired bottom-up in cmd/app/stratus.go · an errgroup runs signal handling, stream.Start and grpc.Serve</text>
 </svg>

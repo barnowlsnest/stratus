@@ -9,9 +9,14 @@ import (
 	"time"
 
 	"github.com/barnowlsnest/go-datalib/v5/pkg/lru"
+	"github.com/barnowlsnest/go-logslib/v2/pkg/logger"
+	"github.com/barnowlsnest/go-logslib/v2/pkg/sharedlog"
 
+	"github.com/barnowlsnest/stratus/internal/recovery"
 	"github.com/barnowlsnest/stratus/internal/storage"
 )
+
+const stackField = "stack"
 
 // DefaultMaxReadBytes is the encoded-size budget of one GetBatch. gRPC encodes
 // each message into a pooled buffer of 256 B, 4 KB, 16 KB, 32 KB or 1 MB, and a
@@ -83,6 +88,9 @@ type (
 		watchers        watchers
 		mu              sync.RWMutex
 		newDataReadySig chan struct{}
+		// beforeCache, when set, runs in the cache-fill loop on every batch
+		// before it is cached. Only tests set it.
+		beforeCache func([]*storage.Record)
 	}
 
 	// Item is a single stream entry.
@@ -196,13 +204,24 @@ func (s *Stream) DataReady() <-chan struct{} {
 // Start loads the cache, then caches every new record until the feed ends or
 // ctx is canceled. A Stream starts once: Start returns ErrAlreadyStarted while
 // it runs, and once it has returned every later Start returns why it ended:
-// ErrStopped, ErrFeedStopped, or the cache-loading error.
+// ErrStopped, ErrFeedStopped, or the cache-loading error. A panic while it
+// runs is logged with its stack and ends it with ErrFeedStopped wrapping
+// recovery.ErrPanic.
 func (s *Stream) Start(ctx context.Context) (err error) {
 	runCtx, err := s.begin(ctx)
 	if err != nil {
 		return err
 	}
 	defer func() { s.end(err) }()
+	// Runs before end: a panic fails the stream as a failed feed does.
+	defer func() {
+		if v := recover(); v != nil {
+			stack, panicErr := recovery.Error(v)
+			sharedlog.Error(fmt.Errorf("stream: cache-fill loop: %w", panicErr), logger.StringField(stackField, stack))
+			s.failed.Store(true)
+			err = fmt.Errorf("%w: %w", ErrFeedStopped, panicErr)
+		}
+	}()
 
 	first, last := s.storage.Range()
 	s.firstID.Store(first)
@@ -229,6 +248,9 @@ func (s *Stream) Start(ctx context.Context) (err error) {
 	records := sub.Records()
 	for rec := range records {
 		batch = receiveWaiting(records, append(batch, rec), limit)
+		if s.beforeCache != nil {
+			s.beforeCache(batch)
+		}
 		s.cacheBatch(batch)
 		// Drop the references so the batch does not keep evicted records alive.
 		clear(batch)

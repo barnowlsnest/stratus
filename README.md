@@ -11,7 +11,7 @@ Records are appended with a client-supplied dedup key, assigned a monotonic ID (
 and read back by ID — either as a bounded range or as a live tail that blocks until new records
 arrive. A LRU cache in front of the WAL serves recent reads without touching the filesystem.
 
-<img src="assets/architecture.svg" alt="Stratus architecture: clients call the stratus process over gRPC; inside it, cmd/app/server, internal/stream, internal/storage with internal/dedup, and go-wallib writing segments to WAL_DIR" width="720">
+<img src="assets/architecture.svg" alt="Stratus architecture: clients call the stratus process over gRPC; inside it, cmd/app/server with its recovery and auth interceptors, internal/stream, internal/storage with internal/dedup, and go-wallib writing segments to WAL_DIR; internal/recovery, used by the server, stream and storage, turns a recovered panic into an error and its stack" width="720">
 
 ## Install
 
@@ -256,11 +256,26 @@ Returns the stream `range`, `cached_records` (entries currently in the LRU), `fs
 
 | Code                             | Cause                                                                        |
 |----------------------------------|------------------------------------------------------------------------------|
-| `INVALID_ARGUMENT`               | empty batch, empty record or dedup key, `max_records` of 0, timeout over 24h, `ReadRange` with a `0` start or end ID or more than `max_range_records` records |
+| `INVALID_ARGUMENT`               | empty batch, empty record or dedup key, a record over `wal_max_record_size`, `max_records` of 0, timeout over 24h, `ReadRange` with a `0` start or end ID or more than `max_range_records` records |
 | `OUT_OF_RANGE`                   | requested range lies outside the stream window                               |
 | `ALREADY_EXISTS`                 | every record in the batch was a duplicate                                    |
+| `RESOURCE_EXHAUSTED`             | a request or response over gRPC's 4 MiB receive limit, e.g. an `Add` of a 4 MiB record or a large `ReadRange` to a default client |
+| `UNAVAILABLE`                    | the server is shutting down (open tails end with it), or its live feed of new records failed; retry later or on another server |
 | `DEADLINE_EXCEEDED` / `CANCELED` | context expired or cancelled                                                 |
-| `INTERNAL`                       | anything else (WAL failures)                                                 |
+| `INTERNAL`                       | anything else (WAL failures, a panic); the message is always `internal error`, and the cause is in the server log |
+
+### Panics
+
+A panic in an RPC handler fails only that RPC, with `INTERNAL`: other RPCs and open tails keep
+running. The server logs it at `ERROR` with the method, the panic value and the stack trace.
+
+A panic outside a request (in the loop that caches new records, the WAL follower that feeds it, or
+the dedup check on the WAL writer) is logged with its stack too. The server then shuts down as on
+a signal, so tails end with `UNAVAILABLE` and the WAL is closed, and it exits with code 1 for a
+supervisor to restart it. After a panic in the dedup check, nothing more is written until the
+restart: the batch that hit it, and any batch already waiting behind it, is not written and its
+`Add` fails with `INTERNAL`; an `Add` that arrives once the live feed has stopped gets
+`UNAVAILABLE`. The restart rebuilds the dedup keys from the WAL, so those batches can be sent again.
 
 ## Go client
 
@@ -327,7 +342,7 @@ Settings come from flags or environment variables of the same name (uppercased).
 | `subscriber_buffer`       | `1024`      | records the WAL follower can queue for the cache, and the newest records tails read without the LRU lock                     |
 | `wal_batch_size`          | `16`        | WAL records per fsync batch                                                                                                  |
 | `wal_max_segment_size`    | `64MB`      | segment size before rotation                                                                                                 |
-| `wal_max_record_size`     | `8MB`       | largest single record the WAL accepts; gRPC's default 4 MiB receive limit applies first, so `Add` rejects a 4 MiB record     |
+| `wal_max_record_size`     | `8MB`       | largest single record the WAL accepts, `INVALID_ARGUMENT` above it; gRPC's default 4 MiB receive limit applies first, so `Add` rejects a 4 MiB record with `RESOURCE_EXHAUSTED` |
 | `max_batch_read_size`     | `1024`      | most records in one `ReadOffset` message                                                                                     |
 | `max_range_records`       | `128`       | most records one `ReadRange` returns; a longer range is `INVALID_ARGUMENT`; `0` or below keeps the default                   |
 | `max_read_bytes`          | `32000`     | most encoded bytes in one `ReadOffset` message; see [Tail message size](#tail-message-size)                                  |
@@ -441,14 +456,15 @@ stratuscli --tui
 
 ## Layout
 
-| Path                | What lives there                                                 |
-|---------------------|------------------------------------------------------------------|
-| `proto/`, `api/`    | service definition, and the buf-generated stubs (`task buf-gen`) |
-| `cmd/app/`          | the server: config, gRPC handlers, wiring                        |
-| `cmd/cli/`          | `stratuscli` — one command per RPC, plus the TUI                 |
-| `internal/stream/`  | the LRU cache over the WAL, and the live-tail fan-out            |
-| `internal/storage/` | WAL access, range validation, dedup on write                     |
-| `pkg/stratusv1/`    | the public Go client and its DTOs                                |
+| Path                 | What lives there                                                 |
+|----------------------|------------------------------------------------------------------|
+| `proto/`, `api/`     | service definition, and the buf-generated stubs (`task buf-gen`) |
+| `cmd/app/`           | the server: config, gRPC handlers, wiring                        |
+| `cmd/cli/`           | `stratuscli` — one command per RPC, plus the TUI                 |
+| `internal/stream/`   | the LRU cache over the WAL, and the live-tail fan-out            |
+| `internal/storage/`  | WAL access, range validation, dedup on write                     |
+| `internal/recovery/` | turns a recovered panic into an error, and returns its stack     |
+| `pkg/stratusv1/`     | the public Go client and its DTOs                                |
 
 ## Contributing
 
