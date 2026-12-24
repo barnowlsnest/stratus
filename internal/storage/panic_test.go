@@ -88,8 +88,8 @@ func (s *FollowerSuite) TestPreparePanicFailsStorage() {
 // against half-updated keys; the write returns the failure.
 func (s *FollowerSuite) TestPrepareAfterFailure() {
 	cause := fmt.Errorf("storage: %w", recovery.ErrPanic)
-	failed, fail := context.WithCancelCause(context.Background())
-	fail(cause)
+	failed := newFailure()
+	failed.set(cause)
 
 	dup := dedup.New(time.Minute)
 	hook := &dedupHook{
@@ -98,7 +98,6 @@ func (s *FollowerSuite) TestPrepareAfterFailure() {
 		keys:     []uint64{5, 6},
 		payloads: [][]byte{encodeRecord(5, []byte("a")), encodeRecord(6, []byte("b"))},
 		failed:   failed,
-		fail:     fail,
 	}
 
 	actualKeep := hook.Prepare()

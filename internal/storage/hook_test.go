@@ -1,7 +1,6 @@
 package storage
 
 import (
-	"context"
 	"testing"
 	"time"
 
@@ -27,7 +26,7 @@ func (s *HookSuite) TestAbortForgetsOnlyKeptKeys() {
 	hook := &dedupHook{
 		dup:    dup,
 		clock:  &writeClock{now: time.Now},
-		failed: context.Background(),
+		failed: newFailure(),
 		keys:   []uint64{1, 2, 2, 3},
 		payloads: [][]byte{
 			encodeRecord(1, []byte("a")),

@@ -78,8 +78,8 @@ with its stack. A panic on a goroutine outside a request is logged with its stac
 failed-feed path (ordered shutdown, non-zero exit): `Stream.Start` recovers one in the cache-fill
 loop, `Storage.follow` one in the subscription goroutine (reported through `Subscription.Err()`),
 and `dedupHook.Prepare` one on the WAL writer goroutine. Prepare's recover writes none of the batch
-and cancels `Storage.failed` with the panic as its cause, which ends every subscription with it. From then on Prepare writes
-nothing, because the dedup keys may be half-updated; the restart rebuilds them from the WAL.
+and sets `Storage.failed` (a set-once failure, not a context) with the panic as its cause, which
+ends every subscription with it. From then on Prepare writes nothing, because the dedup keys may be half-updated; the restart rebuilds them from the WAL.
 `internal/recovery` turns a recovered value into an error wrapping `recovery.ErrPanic`, plus the stack.
 `Storage.beforeSend` and `Stream.beforeCache` are test-only hooks that let tests make those
 goroutines panic; tests make Prepare panic with a `storage.WithClock` clock that panics.

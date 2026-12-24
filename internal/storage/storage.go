@@ -51,8 +51,7 @@ type (
 		// failed ends, with the panic as its cause, when a panic on the WAL
 		// writer goroutine may have left the dedup keys half-updated. It ends
 		// every subscription with that cause, and Prepare then writes nothing.
-		failed context.Context
-		fail   context.CancelCauseFunc
+		failed *failure
 		// beforeSend, when set, runs in the subscription goroutine on every
 		// record before it is sent. Only tests set it.
 		beforeSend func(*Record)
@@ -78,10 +77,9 @@ type (
 		keep         []bool
 		duplicates   uint64
 		writtenBytes uint64
-		// failed and fail are the Storage's; err is why Prepare wrote nothing:
+		// failed is the Storage's; err is why Prepare wrote nothing:
 		// the panic it recovered, or the storage's earlier failure.
-		failed context.Context
-		fail   context.CancelCauseFunc
+		failed *failure
 		err    error
 	}
 )
@@ -147,7 +145,7 @@ func New(ctx context.Context, opts ...Option) (*Storage, error) {
 	}
 
 	s.applyDefaults()
-	s.failed, s.fail = context.WithCancelCause(context.Background())
+	s.failed = newFailure()
 
 	legacyLast, err := loadLegacyLast(s.dir, s.wal.LastLSN())
 	if err != nil {
@@ -256,7 +254,6 @@ func (s *Storage) Write(ctx context.Context, records []*Record) (*BatchWriteResu
 		keys:     make([]uint64, len(records)),
 		payloads: make([][]byte, len(records)),
 		failed:   s.failed,
-		fail:     s.fail,
 	}
 	for i, record := range records {
 		if err := record.validate(); err != nil {
@@ -297,8 +294,8 @@ func (s *Storage) Write(ctx context.Context, records []*Record) (*BatchWriteResu
 // panicked. It checks here, on the writer goroutine, so no batch prepared after
 // the panic slips through.
 func (h *dedupHook) Prepare() (keep []bool) {
-	if h.failed.Err() != nil {
-		h.err = context.Cause(h.failed)
+	if err := h.failed.Err(); err != nil {
+		h.err = err
 		h.keep = make([]bool, len(h.keys))
 
 		return h.keep
@@ -311,7 +308,7 @@ func (h *dedupHook) Prepare() (keep []bool) {
 			h.err = err
 			h.keep = make([]bool, len(h.keys))
 			keep = h.keep
-			h.fail(err)
+			h.failed.set(err)
 		}
 	}()
 
@@ -597,8 +594,13 @@ func (s *Storage) Subscribe(ctx context.Context, fromID uint64, buffer int) (*Su
 func (s *Storage) follow(ctx context.Context, f *wal.Follower, records chan<- *Record) (err error) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	stopOnFail := context.AfterFunc(s.failed, cancel)
-	defer stopOnFail()
+	go func() {
+		select {
+		case <-s.failed.Done():
+			cancel()
+		case <-ctx.Done():
+		}
+	}()
 
 	// Runs after the recover below, so f is closed after a panic too.
 	defer func() {
@@ -611,8 +613,8 @@ func (s *Storage) follow(ctx context.Context, f *wal.Follower, records chan<- *R
 				err = errFollower
 			}
 		}
-		if err == nil && s.failed.Err() != nil {
-			err = context.Cause(s.failed)
+		if err == nil {
+			err = s.failed.Err()
 		}
 	}()
 
