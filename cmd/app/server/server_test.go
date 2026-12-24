@@ -98,6 +98,16 @@ func (s *ServerSuite) startServer() (*stream.Stream, *stratusv1.Client) {
 func (s *ServerSuite) startServerWith(opts ...storage.Option) (*stream.Stream, *stratusv1.Client) {
 	s.T().Helper()
 
+	return s.startServing(nil, nil, opts...)
+}
+
+// startServing is startServerWith on a gRPC server made with srvOpts, serving
+// wrap(str) in place of str when wrap is not nil.
+func (s *ServerSuite) startServing(
+	wrap func(Stream) Stream, srvOpts []grpc.ServerOption, opts ...storage.Option,
+) (*stream.Stream, *stratusv1.Client) {
+	s.T().Helper()
+
 	dir := s.T().TempDir()
 	w, _, err := wal.Open(dir)
 	s.Require().NoError(err)
@@ -121,8 +131,12 @@ func (s *ServerSuite) startServerWith(opts ...storage.Option) (*stream.Stream, *
 	s.Require().NoError(str.WaitForStart(context.Background(), readOffsetWait))
 
 	lis := bufconn.Listen(1 << 20)
-	srv := grpc.NewServer()
-	stratusv1api.RegisterStreamServiceServer(srv, New(str))
+	srv := grpc.NewServer(srvOpts...)
+	var served Stream = str
+	if wrap != nil {
+		served = wrap(str)
+	}
+	stratusv1api.RegisterStreamServiceServer(srv, New(served))
 	wg.Go(func() { _ = srv.Serve(lis) })
 
 	client, err := stratusv1.Dial("passthrough:///bufnet", stratusv1.WithInsecure(),

@@ -57,7 +57,7 @@ same), then blocks forever consuming a `storage.Subscribe` follower channel
 (buffered by `subscriber_buffer`, default 1024). It puts every record already waiting into the LRU
 and then fires one `notify()`, so each `ReadOffset` tail wakes to a batch and sends it as one
 message; a `notify()` per record made gRPC socket writes and the notify lock the bottleneck with
-many tails. If the follower ends with an error (a record that cannot be decoded, a follower failure), the
+many tails. If the follower ends with an error (a record that cannot be decoded, a follower failure, or a panic), the
 `storage.Subscription`'s `Err()` reports it and `Start` returns it wrapped in `stream.ErrFeedStopped`;
 `runStream` then cancels the signal context with it as the cause, so the server shuts down as on a
 signal and `run` returns it (non-zero exit, for a supervisor to restart). From then on `Add` returns
@@ -71,6 +71,18 @@ cache load cut short), `ErrFeedStopped` (failed), or the cache-loading error. A 
 return; it changes no state, so any number can run at once. `WaitForStart` returns nil only while the
 stream is started, and returns at once when `Start` returns. Startup waits on `WaitForStart` before
 serving, so the cache is warm before the first RPC.
+
+Panics: `newGRPCServer` chains `server.UnaryRecoveryInterceptor`/`StreamRecoveryInterceptor` first,
+before the auth interceptors, so a panic in any RPC fails only that RPC with `INTERNAL` and is logged
+with its stack. A panic on a goroutine outside a request is logged with its stack and goes down the
+failed-feed path (ordered shutdown, non-zero exit): `Stream.Start` recovers one in the cache-fill
+loop, `Storage.follow` one in the subscription goroutine (reported through `Subscription.Err()`),
+and `dedupHook.Prepare` one on the WAL writer goroutine. Prepare's recover writes none of the batch
+and cancels `Storage.failed` with the panic as its cause, which ends every subscription with it. From then on Prepare writes
+nothing, because the dedup keys may be half-updated; the restart rebuilds them from the WAL.
+`internal/recovery` turns a recovered value into an error wrapping `recovery.ErrPanic`, plus the stack.
+`Storage.beforeSend` and `Stream.beforeCache` are test-only hooks that let tests make those
+goroutines panic; tests make Prepare panic with a `storage.WithClock` clock that panics.
 
 Reads go through the cache: `Stream.Get` clamps the range in storage to the last ID the cache-fill
 loop has put into the LRU (`lastCached`), then takes what it can from the newest `subscriber_buffer`
@@ -92,7 +104,10 @@ Boundary rules, so they stay in one place:
 - Range validation and clamping live in `internal/storage` (`validateRange`, `checkRange`,
   `ClampRange`) — never in the stream/cache layer.
 - Errors are sentinel values per package (`storage.ErrOutOfBounds`, `stream.ErrAllSkipped`, …) and
-  are mapped to gRPC codes exactly once, in `server.toStatus`.
+  are mapped to gRPC codes exactly once, in `server.toStatus`; a recovered panic becomes the same
+  `internalError` in the recovery interceptors instead. An error `toStatus` does not know becomes
+  `INTERNAL` with only the text `internal error` (`internalError`, whose `Error()` is that text too,
+  so wrapping cannot leak the cause); the recovery interceptors log the cause.
 - The `Server` depends on a local `Stream` interface, not on `*stream.Stream`.
 - Dedup keys are remembered only through the `wal.AppendHook` that `Storage.Write` passes to
   `AppendBatchWithHook`: checked on the WAL writer goroutine after the whole batch is validated, and
