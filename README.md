@@ -101,15 +101,36 @@ RAM is mostly made of four parts:
   buffers: 32 KB at the default `max_read_bytes`, 1 MB above it (see
   [Tail message size](#tail-message-size)).
 
+Each `Add` in progress also holds its request twice, once as received and once as encoded WAL
+records: about twice `grpc_max_recv_msg_size` per concurrent `Add` at worst. The number of
+concurrent `Add` calls is not limited.
+
 Go's garbage collector can roughly double the live heap. Set `GOMEMLIMIT` to about 80% of the
 memory you give the server.
 
 ### Limits
 
 - **Single node.** One stream, one WAL and one server, with no replication, failover or sharding.
-- **Record and response size.** gRPC's default 4 MiB receive limit caps a single `Add`, and also any
-  `ReadRange` response that a default client receives. For example, 64 records of 64 KiB fail with
-  `RESOURCE_EXHAUSTED`.
+- **Record and response size.** `grpc_max_recv_msg_size` (default 4 MiB) caps a whole `Add`, all its
+  records together, and is checked before `wal_max_record_size`. The largest record that can be
+  written is the smaller of the two, less a few bytes of protobuf framing and the 17-byte record
+  header.
+- **Readers need 10 bytes more than the server's limit.** A read returns a record with its ID where
+  the `Add` carried its dedup key. The ID can take up to 9 more bytes: IDs can be as large as
+  2⁶⁴−1, which takes 10 bytes, and a dedup key is never 0, so it takes at least 1. The record's length
+  prefix can take 1 more byte when the larger record crosses a size boundary. A reader whose receive
+  limit equals the server's fails with `RESOURCE_EXHAUSTED` on a record written at the limit: every
+  `ReadRange` that holds it fails, and a `ReadOffset` tail stops on that record and never gets past
+  it. Set every reader to at least `grpc_max_recv_msg_size` + 10 bytes: Go clients with
+  `stratusv1.WithMaxRecvMsgSize`, `stratuscli` with `--max_recv_msg_size`; clients in other languages
+  set their gRPC receive limit themselves. The defaults leave no margin: a default client (4 MiB) can
+  fail on a record a default server (4 MiB) accepted.
+- **The +10 covers one record per message.** A record near the limit always travels alone, on
+  `ReadOffset` and on `ReadRange`. A `ReadRange` that returns several records needs room for all of
+  them together, up to `max_range_records`, each with its own framing: 64 records of 64 KiB fail on
+  a default client with `RESOURCE_EXHAUSTED`.
+- **The margin is against the limit a record was written under.** Lowering `grpc_max_recv_msg_size`
+  later does not shrink records already stored, and readers set for the new limit fail on them.
 - **`ReadRange` reads at most `max_range_records`** (default 128) records; a longer range is
   refused with `INVALID_ARGUMENT` before any record is read. Read longer ranges in steps, or with
   `ReadOffset`.
@@ -259,7 +280,7 @@ Returns the stream `range`, `cached_records` (entries currently in the LRU), `fs
 | `INVALID_ARGUMENT`               | empty batch, empty record or dedup key, a record over `wal_max_record_size`, `max_records` of 0, timeout over 24h, `ReadRange` with a `0` start or end ID or more than `max_range_records` records |
 | `OUT_OF_RANGE`                   | requested range lies outside the stream window                               |
 | `ALREADY_EXISTS`                 | every record in the batch was a duplicate                                    |
-| `RESOURCE_EXHAUSTED`             | a request or response over gRPC's 4 MiB receive limit, e.g. an `Add` of a 4 MiB record or a large `ReadRange` to a default client |
+| `RESOURCE_EXHAUSTED`             | a request over `grpc_max_recv_msg_size` (default 4 MiB), e.g. an `Add` of a 4 MiB record, or a response over the client's receive limit, e.g. a large `ReadRange` to a default client |
 | `UNAVAILABLE`                    | the server is shutting down (open tails end with it), or its live feed of new records failed; retry later or on another server |
 | `DEADLINE_EXCEEDED` / `CANCELED` | context expired or cancelled                                                 |
 | `INTERNAL`                       | anything else (WAL failures, a panic); the message is always `internal error`, and the cause is in the server log |
@@ -326,6 +347,12 @@ windows turn off gRPC's automatic window sizing. Pass `grpc.WithInitialWindowSiz
 `grpc.WithInitialConnWindowSize` to `Dial` to override them; `New` leaves the connection as you
 built it.
 
+The client accepts responses up to gRPC's default 4 MiB. Against a server with a raised
+`grpc_max_recv_msg_size`, raise it to at least that size + 10 bytes (see [Limits](#limits)) with
+`stratusv1.WithMaxRecvMsgSize(bytes)`, which returns a `Dial` option, or an error
+(`ErrInvalidMaxRecvMsgSize`) for zero or less; otherwise a read fails with `RESOURCE_EXHAUSTED` on the
+first record over the client's limit.
+
 ## Configuration
 
 Settings come from flags or environment variables of the same name (uppercased).
@@ -342,7 +369,7 @@ Settings come from flags or environment variables of the same name (uppercased).
 | `subscriber_buffer`       | `1024`      | records the WAL follower can queue for the cache, and the newest records tails read without the LRU lock                     |
 | `wal_batch_size`          | `16`        | WAL records per fsync batch                                                                                                  |
 | `wal_max_segment_size`    | `64MB`      | segment size before rotation                                                                                                 |
-| `wal_max_record_size`     | `8MB`       | largest single record the WAL accepts, `INVALID_ARGUMENT` above it; gRPC's default 4 MiB receive limit applies first, so `Add` rejects a 4 MiB record with `RESOURCE_EXHAUSTED` |
+| `wal_max_record_size`     | `8MB`       | largest single record the WAL accepts, `INVALID_ARGUMENT` above it; `grpc_max_recv_msg_size` applies first, so at its default `Add` rejects a 4 MiB record with `RESOURCE_EXHAUSTED` |
 | `max_batch_read_size`     | `1024`      | most records in one `ReadOffset` message                                                                                     |
 | `max_range_records`       | `128`       | most records one `ReadRange` returns; a longer range is `INVALID_ARGUMENT`; `0` or below keeps the default                   |
 | `max_read_bytes`          | `32000`     | most encoded bytes in one `ReadOffset` message; see [Tail message size](#tail-message-size)                                  |
@@ -350,6 +377,7 @@ Settings come from flags or environment variables of the same name (uppercased).
 | `grpc_keepalive_time`     | `2m`        | idle time before the server pings a connection, so NATs and load balancers keep long-lived tails open; `0` keeps the default |
 | `grpc_keepalive_timeout`  | `20s`       | how long the server waits for a keepalive ping ack before closing the connection; `0` or below keeps the default             |
 | `grpc_keepalive_min_time` | `5s`        | shortest client keepalive ping interval the server accepts (enforcement policy); `0` or below keeps the default              |
+| `grpc_max_recv_msg_size`  | `4194304`   | largest request in bytes the server accepts, a whole `Add` batch, `RESOURCE_EXHAUSTED` above it; `0` or below keeps the default; readers need a receive limit of at least this + 10 bytes, see [Limits](#limits) |
 | `auth_token`              | —           | bearer token every RPC must carry; env `AUTH_TOKEN` only, no flag; optional                                                  |
 | `tls_cert_file`           | —           | PEM certificate; enables TLS together with `tls_key_file`                                                                    |
 | `tls_key_file`            | —           | PEM private key; enables TLS together with `tls_cert_file`                                                                   |

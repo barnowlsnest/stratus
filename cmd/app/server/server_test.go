@@ -471,6 +471,16 @@ func (s *ServerSuite) TestShutdownTwice() {
 	})
 }
 
+// An Add with a dedup key of 0 fails with INVALID_ARGUMENT through the client.
+// Clients' receive-limit headroom (grpc_max_recv_msg_size + 10 bytes) relies on
+// it: a stored record was always sent with a key of at least 1 byte.
+func (s *ServerSuite) TestAddRefusesZeroDedupKey() {
+	_, client := s.startServerWith()
+
+	_, err := client.Add(context.Background(), []stratusv1.InputRecord{{DedupKey: 0, RawData: []byte("a")}})
+	s.Equal(codes.InvalidArgument, status.Code(err), err)
+}
+
 // A server that is shutting down, and a stream whose live feed has failed,
 // both report UNAVAILABLE so clients retry elsewhere or later.
 func (s *ServerSuite) TestToStatusUnavailable() {

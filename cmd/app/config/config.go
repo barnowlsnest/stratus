@@ -33,6 +33,9 @@ const (
 	DefaultGRPCKeepaliveTimeout = 20 * time.Second
 	// DefaultGRPCKeepaliveMinTime is the minimum client ping interval the server accepts.
 	DefaultGRPCKeepaliveMinTime = 5 * time.Second
+	// DefaultGRPCMaxRecvMsgSize is gRPC's own default receive limit: the largest
+	// request, such as a whole Add batch, the server accepts.
+	DefaultGRPCMaxRecvMsgSize = 4 << 20 // 4MiB
 )
 
 type Config struct {
@@ -62,6 +65,9 @@ type Config struct {
 	GRPCKeepaliveTime    time.Duration `name:"grpc_keepalive_time" usage:"idle time before server keepalive ping"`
 	GRPCKeepaliveTimeout time.Duration `name:"grpc_keepalive_timeout" usage:"wait for keepalive ping ack"`
 	GRPCKeepaliveMinTime time.Duration `name:"grpc_keepalive_min_time" usage:"minimum client ping interval accepted"`
+	// GRPCMaxRecvMsgSize is the largest request in bytes the server accepts; it
+	// limits a whole Add batch, before wal_max_record_size limits each record.
+	GRPCMaxRecvMsgSize int `name:"grpc_max_recv_msg_size" usage:"largest gRPC request in bytes the server accepts"`
 }
 
 func (c *Config) TLSEnabled() bool {
@@ -128,5 +134,9 @@ func (c *Config) applyDefaults() {
 
 	if c.GRPCKeepaliveMinTime <= 0 {
 		c.GRPCKeepaliveMinTime = DefaultGRPCKeepaliveMinTime
+	}
+
+	if c.GRPCMaxRecvMsgSize <= 0 {
+		c.GRPCMaxRecvMsgSize = DefaultGRPCMaxRecvMsgSize
 	}
 }

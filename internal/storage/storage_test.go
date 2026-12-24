@@ -285,6 +285,20 @@ func (s *StorageSuite) TestWriteRetryAfterFailure() {
 	}
 }
 
+// A dedup key of 0 is refused, and nothing is written. Clients' receive-limit
+// headroom (grpc_max_recv_msg_size + 10 bytes) relies on every stored record
+// having been sent with a non-zero key, which takes at least 1 byte.
+func (s *StorageSuite) TestWriteRefusesZeroDedupKey() {
+	st := s.newDedupStorage()
+
+	_, err := st.Write(context.Background(), []*storage.Record{{DedupKey: 0, Bytes: []byte("a")}})
+	s.Require().ErrorIs(err, storage.ErrEmptyDedupKey)
+
+	first, last := st.Range()
+	s.Equal(uint64(0), first)
+	s.Equal(uint64(0), last)
+}
+
 // Writers racing with the same key: exactly one is written.
 func (s *StorageSuite) TestWriteSameKeyConcurrently() {
 	const writers = 16

@@ -63,6 +63,7 @@ They apply to both modes.
 | —               | `AUTH_TOKEN`  | —           | bearer token sent with every call (env only)           |
 | `--tls`         | `TLS`         | `false`     | connect over TLS, verifying against system roots       |
 | `--tls_ca_file` | `TLS_CA_FILE` | —           | PEM CA to verify the server; implies `--tls`           |
+| `--max_recv_msg_size` | `MAX_RECV_MSG_SIZE` | `4194304` | largest response in bytes the client accepts; set it to at least the server's `grpc_max_recv_msg_size` + 10 bytes; `0` or below is refused |
 
 The client is built once, before the command runs. Without `--tls` or `--tls_ca_file` the
 connection is plaintext. `SIGINT` and `SIGTERM` cancel the in-flight call and shut it down.

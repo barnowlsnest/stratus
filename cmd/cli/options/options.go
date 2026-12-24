@@ -19,6 +19,9 @@ type Options struct {
 	AuthToken string `name:"auth_token" flag:"-" usage:"bearer token sent to stratus"`
 	TLS       bool   `name:"tls" default:"false" usage:"connect over TLS"`
 	TLSCAFile string `name:"tls_ca_file" usage:"PEM CA file to verify the server; implies --tls"`
+	// MaxRecvMsgSize is the largest response in bytes the client accepts; it must
+	// be at least the server's grpc_max_recv_msg_size + 10 bytes.
+	MaxRecvMsgSize int `name:"max_recv_msg_size" default:"4194304" usage:"largest response in bytes the client accepts"`
 
 	config *configs.Config
 }

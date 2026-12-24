@@ -66,7 +66,12 @@ func dialOptions(opts *options.Options) ([]grpc.DialOption, error) {
 		}
 	}
 
-	dialOpts := []grpc.DialOption{transport}
+	recvLimit, err := stratusv1.WithMaxRecvMsgSize(opts.MaxRecvMsgSize)
+	if err != nil {
+		return nil, fmt.Errorf("invalid --max_recv_msg_size %d: %w", opts.MaxRecvMsgSize, err)
+	}
+
+	dialOpts := []grpc.DialOption{transport, recvLimit}
 	if opts.AuthToken != "" {
 		dialOpts = append(dialOpts, stratusv1.WithToken(opts.AuthToken))
 	}

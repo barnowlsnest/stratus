@@ -19,6 +19,7 @@ import (
 	stratusv1 "github.com/barnowlsnest/stratus/api/grpc/stratus/v1"
 	"github.com/barnowlsnest/stratus/cmd/app/config"
 	"github.com/barnowlsnest/stratus/cmd/app/server"
+	"github.com/barnowlsnest/stratus/internal/storage"
 	"github.com/barnowlsnest/stratus/internal/stream"
 )
 
@@ -32,6 +33,15 @@ type panickingStream struct {
 func (panickingStream) Info() stream.Info { panic("info boom") }
 
 func (panickingStream) Watch() (wake <-chan struct{}, stop func()) { panic("watch boom") }
+
+// acceptingStream accepts every Add without storing it.
+type acceptingStream struct {
+	server.Stream
+}
+
+func (acceptingStream) Add(context.Context, []*storage.Record) (stream.AddResult, error) {
+	return stream.AddResult{}, nil
+}
 
 type GRPCServerSuite struct {
 	suite.Suite
@@ -57,7 +67,9 @@ func (s *GRPCServerSuite) TestRecoversPanics() {
 
 	for _, tc := range tests {
 		s.Run(tc.name, func() {
-			client := s.serve(&config.Config{AuthToken: tc.configured, MaxConcurrentStreams: 16})
+			client := s.serve(&config.Config{
+				AuthToken: tc.configured, MaxConcurrentStreams: 16, GRPCMaxRecvMsgSize: config.DefaultGRPCMaxRecvMsgSize,
+			}, panickingStream{})
 
 			ctx := context.Background()
 			if tc.sent != "" {
@@ -72,6 +84,34 @@ func (s *GRPCServerSuite) TestRecoversPanics() {
 			_, err = tail.Recv()
 			s.NotErrorIs(err, io.EOF)
 			s.Equal(tc.expectedCode, status.Code(err))
+		})
+	}
+}
+
+// The server newGRPCServer builds refuses an Add over grpc_max_recv_msg_size
+// with RESOURCE_EXHAUSTED before it reaches the handler, and accepts one under
+// it, also past gRPC's 4 MiB default.
+func (s *GRPCServerSuite) TestMaxRecvMsgSize() {
+	tests := []struct {
+		name         string
+		limit        int
+		recordSize   int
+		expectedCode codes.Code
+	}{
+		{name: "raised limit accepts a record over 4 MiB", limit: 8 << 20, recordSize: 5 << 20, expectedCode: codes.OK},
+		{name: "a request over the raised limit", limit: 6 << 20, recordSize: 7 << 20, expectedCode: codes.ResourceExhausted},
+		{name: "default limit refuses a 4 MiB record", limit: config.DefaultGRPCMaxRecvMsgSize, recordSize: 4 << 20,
+			expectedCode: codes.ResourceExhausted},
+	}
+
+	for _, tc := range tests {
+		s.Run(tc.name, func() {
+			client := s.serve(&config.Config{MaxConcurrentStreams: 16, GRPCMaxRecvMsgSize: tc.limit}, acceptingStream{})
+
+			_, err := client.Add(context.Background(), &stratusv1.AddRequest{
+				Records: []*stratusv1.InputRecord{{DedupKey: 1, RawData: make([]byte, tc.recordSize)}},
+			})
+			s.Equal(tc.expectedCode, status.Code(err), err)
 		})
 	}
 }
@@ -140,14 +180,22 @@ type ctxServerStream struct {
 
 func (c *ctxServerStream) Context() context.Context { return c.ctx }
 
-// serve starts newGRPCServer(cfg) with panickingStream over bufconn.
-func (s *GRPCServerSuite) serve(cfg *config.Config) stratusv1.StreamServiceClient {
+// serve starts newGRPCServer(cfg) with str over bufconn.
+func (s *GRPCServerSuite) serve(cfg *config.Config, str server.Stream) stratusv1.StreamServiceClient {
+	s.T().Helper()
+
+	return stratusv1.NewStreamServiceClient(s.serveConn(cfg, str))
+}
+
+// serveConn starts newGRPCServer(cfg) with str over bufconn and returns a
+// connection to it, dialed with opts as well.
+func (s *GRPCServerSuite) serveConn(cfg *config.Config, str server.Stream, opts ...grpc.DialOption) *grpc.ClientConn {
 	s.T().Helper()
 
 	quiet := logger.New(logger.Config{Level: logger.FatalLevel, Format: logger.TextFormat, Output: io.Discard})
 	grpcServer, err := newGRPCServer(cfg, quiet)
 	s.Require().NoError(err)
-	stratusv1.RegisterStreamServiceServer(grpcServer, server.New(panickingStream{}))
+	stratusv1.RegisterStreamServiceServer(grpcServer, server.New(str))
 
 	lis := bufconn.Listen(1 << 20)
 	served := make(chan struct{})
@@ -156,9 +204,11 @@ func (s *GRPCServerSuite) serve(cfg *config.Config) stratusv1.StreamServiceClien
 		_ = grpcServer.Serve(lis)
 	}()
 
-	conn, err := grpc.NewClient("passthrough:///bufnet",
+	dialOpts := append([]grpc.DialOption{
 		grpc.WithTransportCredentials(insecure.NewCredentials()),
-		grpc.WithContextDialer(func(ctx context.Context, _ string) (net.Conn, error) { return lis.DialContext(ctx) }))
+		grpc.WithContextDialer(func(ctx context.Context, _ string) (net.Conn, error) { return lis.DialContext(ctx) }),
+	}, opts...)
+	conn, err := grpc.NewClient("passthrough:///bufnet", dialOpts...)
 	s.Require().NoError(err)
 
 	s.T().Cleanup(func() {
@@ -167,5 +217,5 @@ func (s *GRPCServerSuite) serve(cfg *config.Config) stratusv1.StreamServiceClien
 		<-served
 	})
 
-	return stratusv1.NewStreamServiceClient(conn)
+	return conn
 }
