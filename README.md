@@ -125,9 +125,7 @@ memory you give the server.
   `stratusv1.WithMaxRecvMsgSize`, `stratuscli` with `--max_recv_msg_size`; clients in other languages
   set their gRPC receive limit themselves. The defaults leave no margin: a default client (4 MiB) can
   fail on a record a default server (4 MiB) accepted.
-- **The +10 covers one record per message.** A record near the limit always travels alone, on
-  `ReadOffset` and on `ReadRange`. A `ReadRange` that returns several records needs room for all of
-  them together, up to `max_range_records`, each with its own framing: 64 records of 64 KiB fail on
+- **The +10 covers one record per `ReadOffset` message.** A record near the limit travels alone on `ReadOffset`; `ReadRange` may include other records in the same response, so it needs room for all of them together, up to `max_range_records`, each with its own framing: 64 records of 64 KiB fail on a default client with `RESOURCE_EXHAUSTED`.
   a default client with `RESOURCE_EXHAUSTED`.
 - **The margin is against the limit a record was written under.** Lowering `grpc_max_recv_msg_size`
   later does not shrink records already stored, and readers set for the new limit fail on them.
