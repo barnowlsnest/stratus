@@ -40,6 +40,8 @@ func (s *ConfigSuite) TestValidate() {
 		{name: "shutdown timeout unset", cfg: Config{}, expected: ErrInvalidShutdownTimeout},
 		{name: "shutdown timeout negative", cfg: Config{ShutdownTimeout: -time.Second}, expected: ErrInvalidShutdownTimeout},
 		{name: "shutdown timeout set", cfg: Config{ShutdownTimeout: time.Nanosecond}},
+		{name: "max topics negative", cfg: Config{MaxTopics: -1, ShutdownTimeout: shutdown}, expected: ErrInvalidMaxTopics},
+		{name: "max topics zero", cfg: Config{MaxTopics: 0, ShutdownTimeout: shutdown}},
 	}
 
 	for i := range cases {

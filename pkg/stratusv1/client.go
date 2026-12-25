@@ -13,7 +13,6 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/credentials/insecure"
-	"google.golang.org/protobuf/types/known/emptypb"
 
 	pb "github.com/barnowlsnest/stratus/api/grpc/stratus/v1"
 )
@@ -112,6 +111,32 @@ func (c tokenCredentials) GetRequestMetadata(context.Context, ...string) (map[st
 
 func (tokenCredentials) RequireTransportSecurity() bool { return false }
 
+// CallOption sets an option of one call.
+type CallOption func(*callOptions)
+
+type callOptions struct {
+	topic string
+}
+
+// WithTopic makes a call act on the topic name: a separate stream with its own
+// records, IDs and dedup keys. A name is at most 127 bytes. Without it, or with
+// an empty name, a call acts on the server's default stream. The first Add to a
+// topic creates it, up to the server's max_topics (codes.ResourceExhausted);
+// every other call fails with codes.NotFound on a topic that does not exist.
+func WithTopic(name string) CallOption {
+	return func(o *callOptions) { o.topic = name }
+}
+
+// topicOf returns the topic opts select.
+func topicOf(opts []CallOption) string {
+	var o callOptions
+	for _, opt := range opts {
+		opt(&o)
+	}
+
+	return o.topic
+}
+
 // Close closes the underlying connection when the client owns it (created via
 // Dial). It is a no-op for clients created with New.
 func (c *Client) Close() error {
@@ -124,8 +149,8 @@ func (c *Client) Close() error {
 
 // Add appends records to the stream and reports the assigned range along with
 // the number of records dropped as duplicates.
-func (c *Client) Add(ctx context.Context, records []InputRecord) (AddResult, error) {
-	resp, err := c.svc.Add(ctx, &pb.AddRequest{Records: toProtoInputRecords(records)})
+func (c *Client) Add(ctx context.Context, records []InputRecord, opts ...CallOption) (AddResult, error) {
+	resp, err := c.svc.Add(ctx, &pb.AddRequest{Records: toProtoInputRecords(records), Topic: topicOf(opts)})
 	if err != nil {
 		return AddResult{}, err
 	}
@@ -142,11 +167,14 @@ func (c *Client) Add(ctx context.Context, records []InputRecord) (AddResult, err
 // hold at most the server's max_range_records (default 128); otherwise it fails
 // with codes.InvalidArgument. A non-positive timeout leaves the read bounded
 // only by ctx.
-func (c *Client) ReadRange(ctx context.Context, startID, endID uint64, timeout time.Duration) ([]OutputRecord, error) {
+func (c *Client) ReadRange(
+	ctx context.Context, startID, endID uint64, timeout time.Duration, opts ...CallOption,
+) ([]OutputRecord, error) {
 	resp, err := c.svc.ReadRange(ctx, &pb.ReadRangeRequest{
 		StartId: startID,
 		EndId:   endID,
 		Timeout: toProtoDuration(timeout),
+		Topic:   topicOf(opts),
 	})
 	if err != nil {
 		return nil, err
@@ -176,11 +204,14 @@ func (t *Tail) Err() error { return t.err }
 // non-positive timeout leaves the read bounded only by ctx. Tail.Records
 // buffers at most 1024 records; read it while records arrive, and cancel ctx to
 // stop early. Once it is closed, Tail.Err reports why the read ended.
-func (c *Client) ReadOffset(ctx context.Context, startID, maxRecords uint64, timeout time.Duration) (*Tail, error) {
+func (c *Client) ReadOffset(
+	ctx context.Context, startID, maxRecords uint64, timeout time.Duration, opts ...CallOption,
+) (*Tail, error) {
 	resp, err := c.svc.ReadOffset(ctx, &pb.ReadOffsetRequest{
 		StartId:    startID,
 		MaxRecords: maxRecords,
 		Timeout:    toProtoDuration(timeout),
+		Topic:      topicOf(opts),
 	})
 	if err != nil {
 		return nil, err
@@ -230,8 +261,8 @@ func receiveTail(resp grpc.ServerStreamingClient[pb.ReadResponse], out chan<- Ou
 
 // ReconcileCache rebuilds the in-memory cache from the persisted stream and
 // reports the range of IDs it now holds.
-func (c *Client) ReconcileCache(ctx context.Context) (Range, error) {
-	resp, err := c.svc.ReconcileCache(ctx, &emptypb.Empty{})
+func (c *Client) ReconcileCache(ctx context.Context, opts ...CallOption) (Range, error) {
+	resp, err := c.svc.ReconcileCache(ctx, &pb.ReconcileCacheRequest{Topic: topicOf(opts)})
 	if err != nil {
 		return Range{}, err
 	}
@@ -240,8 +271,8 @@ func (c *Client) ReconcileCache(ctx context.Context) (Range, error) {
 }
 
 // GetStreamInfo returns the current state of the stream.
-func (c *Client) GetStreamInfo(ctx context.Context) (StreamInfo, error) {
-	resp, err := c.svc.GetStreamInfo(ctx, &emptypb.Empty{})
+func (c *Client) GetStreamInfo(ctx context.Context, opts ...CallOption) (StreamInfo, error) {
+	resp, err := c.svc.GetStreamInfo(ctx, &pb.GetStreamInfoRequest{Topic: topicOf(opts)})
 	if err != nil {
 		return StreamInfo{}, err
 	}
@@ -251,8 +282,8 @@ func (c *Client) GetStreamInfo(ctx context.Context) (StreamInfo, error) {
 
 // Delete removes records with IDs less than endID, leaving the record at
 // endID in the stream, and reports the deleted and remaining ranges.
-func (c *Client) Delete(ctx context.Context, endID uint64) (DeleteResult, error) {
-	resp, err := c.svc.Delete(ctx, &pb.DeleteRequest{EndId: endID})
+func (c *Client) Delete(ctx context.Context, endID uint64, opts ...CallOption) (DeleteResult, error) {
+	resp, err := c.svc.Delete(ctx, &pb.DeleteRequest{EndId: endID, Topic: topicOf(opts)})
 	if err != nil {
 		return DeleteResult{}, err
 	}

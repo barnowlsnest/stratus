@@ -12,6 +12,8 @@ var (
 	// ErrInvalidShutdownTimeout rejects a shutdown_timeout of zero or less, which
 	// would force-stop every open RPC the moment shutdown starts.
 	ErrInvalidShutdownTimeout = errors.New("config: shutdown_timeout must be greater than zero")
+	// ErrInvalidMaxTopics rejects a negative max_topics; zero turns named topics off.
+	ErrInvalidMaxTopics = errors.New("config: max_topics must be zero or greater")
 )
 
 const (
@@ -50,6 +52,7 @@ type Config struct {
 	MaxReadBytes      int           `name:"max_read_bytes" default:"32000" usage:"maximum encoded bytes in one ReadOffset message"`
 	CacheSize         int           `name:"cache_size" default:"4096" usage:"newest records kept in memory"`
 	SubscriberBuffer  int           `name:"subscriber_buffer" default:"1024" usage:"wal follower queue size; keep it at or below cache_size"`
+	MaxTopics         int           `name:"max_topics" default:"64" usage:"maximum number of named topics; 0 turns them off"`
 	Port              int           `name:"port" default:"8000" usage:"port to listen on"`
 	WALBatchSize      int           `name:"wal_batch_size" usage:"number of wal records per fsync batch"`
 	WALMaxRecordSize  int           `name:"wal_max_record_size" usage:"maximum wal record size in bytes"`
@@ -81,6 +84,10 @@ func (c *Config) Validate() error {
 
 	if c.ShutdownTimeout <= 0 {
 		return ErrInvalidShutdownTimeout
+	}
+
+	if c.MaxTopics < 0 {
+		return ErrInvalidMaxTopics
 	}
 
 	return nil

@@ -16,6 +16,7 @@ func NewAdd(client *stratusv1.Client) (*cobra.Command, error) {
 		Args:    cobra.NoArgs,
 		RunE:    runAddFunc(client),
 	}
+	addTopicFlag(addCmd)
 
 	addCmd.Flags().Uint64P(flagKey, "k", 0, "dedup key")
 	addCmd.Flags().StringP(flagData, "d", "", "data to add")
@@ -37,6 +38,11 @@ func runAddFunc(client *stratusv1.Client) func(cmd *cobra.Command, args []string
 			return err
 		}
 
+		topic, err := topicOption(cmd)
+		if err != nil {
+			return err
+		}
+
 		key, err := cmd.Flags().GetUint64(flagKey)
 		if err != nil {
 			return err
@@ -49,7 +55,7 @@ func runAddFunc(client *stratusv1.Client) func(cmd *cobra.Command, args []string
 
 		records := []stratusv1.InputRecord{{DedupKey: key, RawData: []byte(data)}}
 
-		res, err := client.Add(ctx, records)
+		res, err := client.Add(ctx, records, topic)
 		if err != nil {
 			return err
 		}

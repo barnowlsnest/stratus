@@ -18,6 +18,7 @@ func NewGet(client *stratusv1.Client) (*cobra.Command, error) {
 		Args:    cobra.NoArgs,
 		RunE:    runGetFunc(client),
 	}
+	addTopicFlag(getCmd)
 
 	getCmd.Flags().Uint64P(flagStartID, "s", 0, "id of the first record to read")
 	getCmd.Flags().Uint64P(flagEndID, "e", 0, "id of the last record to read")
@@ -40,6 +41,11 @@ func runGetFunc(client *stratusv1.Client) func(cmd *cobra.Command, args []string
 			return err
 		}
 
+		topic, err := topicOption(cmd)
+		if err != nil {
+			return err
+		}
+
 		startID, err := cmd.Flags().GetUint64(flagStartID)
 		if err != nil {
 			return err
@@ -55,7 +61,7 @@ func runGetFunc(client *stratusv1.Client) func(cmd *cobra.Command, args []string
 			return err
 		}
 
-		records, err := client.ReadRange(ctx, startID, endID, t)
+		records, err := client.ReadRange(ctx, startID, endID, t, topic)
 		if err != nil {
 			return err
 		}

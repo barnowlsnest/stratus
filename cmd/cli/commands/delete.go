@@ -16,6 +16,7 @@ func NewDelete(client *stratusv1.Client) (*cobra.Command, error) {
 		Args:    cobra.NoArgs,
 		RunE:    runDeleteFunc(client),
 	}
+	addTopicFlag(deleteCmd)
 
 	deleteCmd.Flags().Uint64P(flagEndID, "e", 0, "id of the record to truncate the stream to")
 	if err := deleteCmd.MarkFlagRequired(flagEndID); err != nil {
@@ -32,12 +33,17 @@ func runDeleteFunc(client *stratusv1.Client) func(cmd *cobra.Command, args []str
 			return err
 		}
 
+		topic, err := topicOption(cmd)
+		if err != nil {
+			return err
+		}
+
 		endID, err := cmd.Flags().GetUint64(flagEndID)
 		if err != nil {
 			return err
 		}
 
-		res, err := client.Delete(ctx, endID)
+		res, err := client.Delete(ctx, endID, topic)
 		if err != nil {
 			return err
 		}

@@ -1,6 +1,6 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 506" width="1000" height="506" role="img" aria-labelledby="t d">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 592" width="1000" height="592" role="img" aria-labelledby="t d">
   <title id="t">Stratus architecture</title>
-  <desc id="d">Clients (stratuscli, the Go client, any gRPC client) call the stratus process over gRPC with optional TLS and bearer token. Inside the process the layers are cmd/app/server, with its recovery and auth interceptors, internal/stream, internal/storage with internal/dedup, and go-wallib, which writes segment files to WAL_DIR. internal/recovery, used by the server, stream and storage, turns a recovered panic into an error and its stack.</desc>
+  <desc id="d">Clients (stratuscli, the Go client, any gRPC client) call the stratus process over gRPC with optional TLS and bearer token. Inside the process the layers are cmd/app/server, with its recovery and auth interceptors, then internal/topics, which finds the stream of a topic, then one set per topic of internal/stream, internal/storage with internal/dedup, and go-wallib, which writes the default topic to WAL_DIR and every other to a directory in WAL_DIR/topics. internal/recovery, used by the server, stream and storage, turns a recovered panic into an error and its stack.</desc>
   <style>
     .bg    { fill: #ffffff; stroke: #d0d7de; }
     .box   { fill: #f6f8fa; stroke: #d0d7de; stroke-width: 1.5; }
@@ -46,10 +46,10 @@
     </marker>
   </defs>
 
-  <rect class="bg" x="0.5" y="0.5" width="999" height="505" rx="12"/>
+  <rect class="bg" x="0.5" y="0.5" width="999" height="591" rx="12"/>
 
   <text class="head" x="30" y="46">Stratus architecture</text>
-  <text class="sub" x="30" y="70">one gRPC service, strictly layered over an append-only write-ahead log</text>
+  <text class="sub" x="30" y="70">one gRPC service, strictly layered over one append-only write-ahead log per topic</text>
 
   <!-- clients -->
   <rect class="box" x="30" y="110" width="180" height="70" rx="8"/>
@@ -69,12 +69,12 @@
     <path class="link" d="M210,235 H250"/>
     <path class="link" d="M210,325 H250 V146"/>
     <path class="link" d="M210,146 H306" marker-end="url(#a-link)"/>
-    <animate attributeName="stroke-dashoffset" from="12" to="0" dur="0.8s" repeatCount="indefinite"/>
+    <animate attributeName="stroke-dashoffset" from="12" to="0" dur="2.4s" repeatCount="indefinite"/>
   </g>
   <text class="tag" x="30" y="384">gRPC · TLS · bearer token</text>
 
   <!-- process -->
-  <rect class="proc" x="290" y="90" width="520" height="366" rx="10"/>
+  <rect class="proc" x="290" y="90" width="520" height="452" rx="10"/>
   <text class="tag" x="306" y="110">stratus process</text>
 
   <rect class="box" x="310" y="120" width="480" height="52" rx="6"/>
@@ -82,41 +82,51 @@
   <text class="body" x="326" y="161">gRPC handlers · panic recovery · auth &amp; TLS · timeouts · errors → codes</text>
 
   <rect class="box" x="310" y="186" width="480" height="52" rx="6"/>
-  <text class="title" x="326" y="208">internal/stream</text>
-  <text class="body" x="326" y="227">ring cache · lazy WAL load on miss · live-tail fan-out</text>
+  <text class="title" x="326" y="208">internal/topics</text>
+  <text class="body" x="326" y="227">topic name → its own stream · first Add creates it · max_topics</text>
 
-  <rect class="box" x="310" y="252" width="310" height="52" rx="6"/>
-  <text class="title" x="326" y="274">internal/storage</text>
-  <text class="body" x="326" y="293">range checks · dedup on write · Subscribe()</text>
+  <rect class="proc" x="300" y="246" width="500" height="214" rx="8"/>
+  <text class="tag" x="310" y="260">one set per topic</text>
 
-  <rect class="box" x="640" y="252" width="150" height="52" rx="6"/>
-  <text class="title" x="654" y="274">internal/dedup</text>
-  <text class="body" x="654" y="293">dedup_window</text>
+  <rect class="box" x="310" y="266" width="480" height="52" rx="6"/>
+  <text class="title" x="326" y="288">internal/stream</text>
+  <text class="body" x="326" y="307">ring cache · lazy WAL load on miss · live-tail fan-out</text>
 
-  <rect class="box" x="310" y="318" width="480" height="52" rx="6"/>
-  <text class="title" x="326" y="340">go-wallib</text>
-  <text class="body" x="326" y="359">append · read · follow · truncate + cut offset</text>
+  <rect class="box" x="310" y="332" width="310" height="52" rx="6"/>
+  <text class="title" x="326" y="354">internal/storage</text>
+  <text class="body" x="326" y="373">range checks · dedup on write · Subscribe()</text>
 
-  <rect class="box xcut" x="310" y="384" width="480" height="52" rx="6"/>
-  <text class="title" x="326" y="406">internal/recovery</text>
-  <text class="body" x="326" y="425">recovered panic → error + stack · used by server, stream and storage</text>
+  <rect class="box" x="640" y="332" width="150" height="52" rx="6"/>
+  <text class="title" x="654" y="354">internal/dedup</text>
+  <text class="body" x="654" y="373">dedup_window</text>
+
+  <rect class="box" x="310" y="398" width="480" height="52" rx="6"/>
+  <text class="title" x="326" y="420">go-wallib</text>
+  <text class="body" x="326" y="439">append · read · follow · truncate + cut offset</text>
+
+  <rect class="box xcut" x="310" y="474" width="480" height="52" rx="6"/>
+  <text class="title" x="326" y="496">internal/recovery</text>
+  <text class="body" x="326" y="515">recovered panic → error + stack · used by server, stream and storage</text>
 
   <g>
     <path class="call" d="M590,172 V184" marker-end="url(#a-call)"/>
-    <path class="call" d="M590,238 V250" marker-end="url(#a-call)"/>
-    <path class="call" d="M590,304 V316" marker-end="url(#a-call)"/>
-    <path class="call" d="M620,278 H638" marker-end="url(#a-call)"/>
-    <animate attributeName="stroke-dashoffset" from="8" to="0" dur="0.8s" repeatCount="indefinite"/>
+    <path class="call" d="M590,238 V264" marker-end="url(#a-call)"/>
+    <path class="call" d="M590,318 V330" marker-end="url(#a-call)"/>
+    <path class="call" d="M590,384 V396" marker-end="url(#a-call)"/>
+    <path class="call" d="M620,358 H638" marker-end="url(#a-call)"/>
+    <animate attributeName="stroke-dashoffset" from="8" to="0" dur="2.4s" repeatCount="indefinite"/>
   </g>
 
   <!-- disk -->
-  <path class="io" d="M792,344 H846" marker-start="url(#a-io)" marker-end="url(#a-io)">
-    <animate attributeName="stroke-dashoffset" from="12" to="0" dur="0.8s" repeatCount="indefinite"/>
+  <path class="io" d="M802,424 H846" marker-start="url(#a-io)" marker-end="url(#a-io)">
+    <animate attributeName="stroke-dashoffset" from="12" to="0" dur="2.4s" repeatCount="indefinite"/>
   </path>
-  <path class="disk" d="M850,290 v100 a60,14 0 0 0 120,0 v-100"/>
-  <ellipse class="disk" cx="910" cy="290" rx="60" ry="14"/>
-  <text class="title" x="910" y="334" text-anchor="middle">WAL_DIR</text>
-  <text class="body" x="910" y="354" text-anchor="middle">segment files</text>
+  <path class="disk" d="M850,370 v116 a60,14 0 0 0 120,0 v-116"/>
+  <ellipse class="disk" cx="910" cy="370" rx="60" ry="14"/>
+  <text class="title" x="910" y="412" text-anchor="middle">WAL_DIR</text>
+  <text class="body" x="910" y="432" text-anchor="middle">default topic</text>
+  <text class="body" x="910" y="458" text-anchor="middle">topics/&lt;hex&gt;/</text>
+  <text class="body" x="910" y="475" text-anchor="middle">each other topic</text>
 
-  <text class="body" x="30" y="490">wired bottom-up in cmd/app/stratus.go · an errgroup runs signal handling, stream.Start and grpc.Serve</text>
+  <text class="body" x="30" y="572">wired bottom-up in cmd/app/stratus.go · an errgroup runs signal handling, one stream.Start per topic and grpc.Serve</text>
 </svg>

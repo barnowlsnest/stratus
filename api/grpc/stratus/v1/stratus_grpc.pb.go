@@ -11,7 +11,6 @@ import (
 	grpc "google.golang.org/grpc"
 	codes "google.golang.org/grpc/codes"
 	status "google.golang.org/grpc/status"
-	emptypb "google.golang.org/protobuf/types/known/emptypb"
 )
 
 // This is a compile-time assertion to ensure that this generated file
@@ -35,8 +34,8 @@ type StreamServiceClient interface {
 	Delete(ctx context.Context, in *DeleteRequest, opts ...grpc.CallOption) (*DeleteResponse, error)
 	Add(ctx context.Context, in *AddRequest, opts ...grpc.CallOption) (*AddResponse, error)
 	ReadRange(ctx context.Context, in *ReadRangeRequest, opts ...grpc.CallOption) (*ReadResponse, error)
-	ReconcileCache(ctx context.Context, in *emptypb.Empty, opts ...grpc.CallOption) (*ReconcileCacheResponse, error)
-	GetStreamInfo(ctx context.Context, in *emptypb.Empty, opts ...grpc.CallOption) (*GetStreamInfoResponse, error)
+	ReconcileCache(ctx context.Context, in *ReconcileCacheRequest, opts ...grpc.CallOption) (*ReconcileCacheResponse, error)
+	GetStreamInfo(ctx context.Context, in *GetStreamInfoRequest, opts ...grpc.CallOption) (*GetStreamInfoResponse, error)
 	ReadOffset(ctx context.Context, in *ReadOffsetRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[ReadResponse], error)
 }
 
@@ -78,7 +77,7 @@ func (c *streamServiceClient) ReadRange(ctx context.Context, in *ReadRangeReques
 	return out, nil
 }
 
-func (c *streamServiceClient) ReconcileCache(ctx context.Context, in *emptypb.Empty, opts ...grpc.CallOption) (*ReconcileCacheResponse, error) {
+func (c *streamServiceClient) ReconcileCache(ctx context.Context, in *ReconcileCacheRequest, opts ...grpc.CallOption) (*ReconcileCacheResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(ReconcileCacheResponse)
 	err := c.cc.Invoke(ctx, StreamService_ReconcileCache_FullMethodName, in, out, cOpts...)
@@ -88,7 +87,7 @@ func (c *streamServiceClient) ReconcileCache(ctx context.Context, in *emptypb.Em
 	return out, nil
 }
 
-func (c *streamServiceClient) GetStreamInfo(ctx context.Context, in *emptypb.Empty, opts ...grpc.CallOption) (*GetStreamInfoResponse, error) {
+func (c *streamServiceClient) GetStreamInfo(ctx context.Context, in *GetStreamInfoRequest, opts ...grpc.CallOption) (*GetStreamInfoResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(GetStreamInfoResponse)
 	err := c.cc.Invoke(ctx, StreamService_GetStreamInfo_FullMethodName, in, out, cOpts...)
@@ -124,8 +123,8 @@ type StreamServiceServer interface {
 	Delete(context.Context, *DeleteRequest) (*DeleteResponse, error)
 	Add(context.Context, *AddRequest) (*AddResponse, error)
 	ReadRange(context.Context, *ReadRangeRequest) (*ReadResponse, error)
-	ReconcileCache(context.Context, *emptypb.Empty) (*ReconcileCacheResponse, error)
-	GetStreamInfo(context.Context, *emptypb.Empty) (*GetStreamInfoResponse, error)
+	ReconcileCache(context.Context, *ReconcileCacheRequest) (*ReconcileCacheResponse, error)
+	GetStreamInfo(context.Context, *GetStreamInfoRequest) (*GetStreamInfoResponse, error)
 	ReadOffset(*ReadOffsetRequest, grpc.ServerStreamingServer[ReadResponse]) error
 	mustEmbedUnimplementedStreamServiceServer()
 }
@@ -146,10 +145,10 @@ func (UnimplementedStreamServiceServer) Add(context.Context, *AddRequest) (*AddR
 func (UnimplementedStreamServiceServer) ReadRange(context.Context, *ReadRangeRequest) (*ReadResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method ReadRange not implemented")
 }
-func (UnimplementedStreamServiceServer) ReconcileCache(context.Context, *emptypb.Empty) (*ReconcileCacheResponse, error) {
+func (UnimplementedStreamServiceServer) ReconcileCache(context.Context, *ReconcileCacheRequest) (*ReconcileCacheResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method ReconcileCache not implemented")
 }
-func (UnimplementedStreamServiceServer) GetStreamInfo(context.Context, *emptypb.Empty) (*GetStreamInfoResponse, error) {
+func (UnimplementedStreamServiceServer) GetStreamInfo(context.Context, *GetStreamInfoRequest) (*GetStreamInfoResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method GetStreamInfo not implemented")
 }
 func (UnimplementedStreamServiceServer) ReadOffset(*ReadOffsetRequest, grpc.ServerStreamingServer[ReadResponse]) error {
@@ -231,7 +230,7 @@ func _StreamService_ReadRange_Handler(srv interface{}, ctx context.Context, dec 
 }
 
 func _StreamService_ReconcileCache_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
-	in := new(emptypb.Empty)
+	in := new(ReconcileCacheRequest)
 	if err := dec(in); err != nil {
 		return nil, err
 	}
@@ -243,13 +242,13 @@ func _StreamService_ReconcileCache_Handler(srv interface{}, ctx context.Context,
 		FullMethod: StreamService_ReconcileCache_FullMethodName,
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
-		return srv.(StreamServiceServer).ReconcileCache(ctx, req.(*emptypb.Empty))
+		return srv.(StreamServiceServer).ReconcileCache(ctx, req.(*ReconcileCacheRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
 
 func _StreamService_GetStreamInfo_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
-	in := new(emptypb.Empty)
+	in := new(GetStreamInfoRequest)
 	if err := dec(in); err != nil {
 		return nil, err
 	}
@@ -261,7 +260,7 @@ func _StreamService_GetStreamInfo_Handler(srv interface{}, ctx context.Context, 
 		FullMethod: StreamService_GetStreamInfo_FullMethodName,
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
-		return srv.(StreamServiceServer).GetStreamInfo(ctx, req.(*emptypb.Empty))
+		return srv.(StreamServiceServer).GetStreamInfo(ctx, req.(*GetStreamInfoRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }

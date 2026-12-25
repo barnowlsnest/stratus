@@ -9,13 +9,16 @@ import (
 )
 
 func NewInfo(client *stratusv1.Client) *cobra.Command {
-	return &cobra.Command{
+	infoCmd := &cobra.Command{
 		Use:     "info",
 		Short:   "Info about the stream",
 		Aliases: []string{"i"},
 		Args:    cobra.NoArgs,
 		RunE:    runInfoFunc(client),
 	}
+	addTopicFlag(infoCmd)
+
+	return infoCmd
 }
 
 func runInfoFunc(client *stratusv1.Client) func(cmd *cobra.Command, args []string) error {
@@ -25,7 +28,12 @@ func runInfoFunc(client *stratusv1.Client) func(cmd *cobra.Command, args []strin
 			return err
 		}
 
-		res, err := client.GetStreamInfo(ctx)
+		topic, err := topicOption(cmd)
+		if err != nil {
+			return err
+		}
+
+		res, err := client.GetStreamInfo(ctx, topic)
 		if err != nil {
 			return err
 		}

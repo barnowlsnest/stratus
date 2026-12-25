@@ -1,6 +1,6 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 610" width="1000" height="610" role="img" aria-labelledby="t d">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1080 736" width="1080" height="736" role="img" aria-labelledby="t d">
   <title id="t">Stratus internals</title>
-  <desc id="d">A client calls the gRPC server. Add flows through stream and storage, is checked against the dedup window and appended to the WAL. A storage follower feeds every waiting record into the stream's ring cache and then fires one notify, which wakes ReadOffset tails. ReadRange clamps the range in storage and is served from the cache; from the first cache miss, the rest of the range is read from the WAL in one pass without being cached. ReconcileCache clears the cache and reloads the newest cache_size records into it.</desc>
+  <desc id="d">Two topics in one server. A client calls the gRPC server, which finds the stream of the topic in internal/topics: the default one, with an empty name, or "orders". Each topic has its own ring cache, dedup keys and WAL, with record IDs from 1. An Add without a topic writes record 6 to the default topic; the ReadOffset tail on "orders" keeps waiting. An Add to "orders" writes record 3 to that topic. Its follower feeds the record into the topic's cache and fires one notify, which wakes the tail. ReadRange is served from the cache of its topic; from the first cache miss, the rest of the range is read from the WAL in one pass without being cached. ReconcileCache clears the cache of its topic and reloads the newest cache_size records into it.</desc>
   <style>
     .bg    { fill: #ffffff; stroke: #d0d7de; }
     .box   { fill: #f6f8fa; stroke: #d0d7de; stroke-width: 1.5; }
@@ -9,7 +9,7 @@
     .head  { font: 700 22px system-ui, -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; fill: #1f2328; }
     .sub   { font: 14px system-ui, -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; fill: #59636e; }
     .body  { font: 13px system-ui, -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; fill: #59636e; }
-    .tiny  { font: 9px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; fill: #59636e; }
+    .tiny  { font: 11px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; fill: #59636e; }
     .lane  { font: 700 12px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
     .add    { stroke: #d97706; fill: #d97706; }
     .follow { stroke: #059669; fill: #059669; }
@@ -30,6 +30,9 @@
       .tail   { stroke: #a78bfa; fill: #a78bfa; }
       .range  { stroke: #60a5fa; fill: #60a5fa; }
       .recon  { stroke: #f472b6; fill: #f472b6; }
+      /* the colors above set both fill and stroke, so undo them again here */
+      .line, .dash { fill: none; }
+      .txt { stroke: none; }
     }
   </style>
 
@@ -51,184 +54,219 @@
     </marker>
   </defs>
 
-  <rect class="bg" x="0.5" y="0.5" width="999" height="609" rx="12"/>
+  <rect class="bg" x="0.5" y="0.5" width="1079" height="735" rx="12"/>
 
   <text class="head" x="30" y="46">How a record moves</text>
-  <text class="sub" x="30" y="70">write path, cache follower, live tail, range reads and cache reconcile</text>
+  <text class="sub" x="30" y="70">two topics in one server: each has its own cache, WAL, record IDs and tails</text>
 
-  <!-- layers -->
-  <rect class="box" x="30" y="100" width="160" height="340" rx="8"/>
-  <text class="title" x="42" y="128">client</text>
-  <text class="body" x="42" y="150">stratuscli · --tui</text>
-  <text class="body" x="42" y="168">pkg/stratusv1</text>
+  <rect class="box" x="30" y="100" width="150" height="428" rx="8"/>
+  <text class="title" x="41" y="128">client</text>
+  <text class="body" x="41" y="150">stratuscli · --tui</text>
+  <text class="body" x="41" y="168">pkg/stratusv1</text>
 
-  <rect class="box" x="225" y="100" width="160" height="340" rx="8"/>
-  <text class="title" x="237" y="128">cmd/app/server</text>
-  <text class="body" x="237" y="150">gRPC StreamService</text>
-  <text class="body" x="237" y="168">auth · TLS</text>
-  <text class="body" x="237" y="186">toStatus() → codes</text>
+  <rect class="box" x="204" y="100" width="150" height="428" rx="8"/>
+  <text class="title" x="215" y="128">cmd/app/server</text>
+  <text class="body" x="215" y="150">gRPC StreamService</text>
+  <text class="body" x="215" y="168">auth · TLS</text>
+  <text class="body" x="215" y="186">toStatus() → codes</text>
 
-  <rect class="box" x="420" y="100" width="160" height="340" rx="8"/>
-  <text class="title" x="432" y="128">internal/stream</text>
-  <text class="body" x="432" y="150">ring cache</text>
-  <text class="body" x="432" y="168">live-tail fan-out</text>
+  <rect class="box" x="378" y="100" width="150" height="428" rx="8"/>
+  <text class="title" x="389" y="128">internal/topics</text>
+  <text class="body" x="389" y="150">topic → its stream</text>
+  <text class="body" x="389" y="168">first Add creates it</text>
+  <text class="body" x="389" y="186">max_topics</text>
 
-  <rect class="box" x="615" y="100" width="160" height="340" rx="8"/>
-  <text class="title" x="627" y="128">internal/storage</text>
-  <text class="body" x="627" y="150">validate · clamp</text>
-  <text class="body" x="627" y="168">dedup on write</text>
-  <text class="body" x="627" y="186">Subscribe() follower</text>
+  <rect class="box" x="552" y="100" width="150" height="428" rx="8"/>
+  <text class="title" x="563" y="128">internal/stream</text>
+  <text class="body" x="563" y="150">one per topic</text>
+  <text class="body" x="563" y="168">ring cache</text>
+  <text class="body" x="563" y="186">live-tail fan-out</text>
 
-  <rect class="box" x="810" y="100" width="160" height="340" rx="8"/>
-  <text class="title" x="822" y="128">WAL · go-wallib</text>
-  <text class="body" x="822" y="150">segments in WAL_DIR</text>
-  <text class="body" x="822" y="168">record ID = LSN</text>
+  <rect class="box" x="726" y="100" width="150" height="428" rx="8"/>
+  <text class="title" x="737" y="128">internal/storage</text>
+  <text class="body" x="737" y="150">validate · clamp</text>
+  <text class="body" x="737" y="168">dedup on write</text>
+  <text class="body" x="737" y="186">Subscribe() follower</text>
 
-  <rect class="box" x="615" y="458" width="160" height="56" rx="8"/>
-  <text class="title" x="627" y="481">internal/dedup</text>
-  <text class="body" x="627" y="501">keys in dedup_window</text>
-  <rect class="add" x="615" y="458" width="160" height="56" rx="8" fill-opacity="0.18" stroke-width="2" opacity="0">
-    <animate attributeName="opacity" dur="6s" repeatCount="indefinite"
-             values="0;0;1;0;0" keyTimes="0;0.24;0.27;0.42;1"/>
-  </rect>
-  <path class="add dash" d="M695,440 V458"/>
+  <rect class="box" x="900" y="100" width="150" height="428" rx="8"/>
+  <text class="title" x="911" y="128">WAL · go-wallib</text>
+  <text class="body" x="911" y="150">one dir per topic</text>
+  <text class="body" x="911" y="168">record ID = LSN</text>
 
-  <!-- cache cells -->
+  <path class="add dash" d="M801,528 V548"/>
+  <rect class="box" x="726" y="548" width="150" height="56" rx="8"/>
+  <text class="title" x="737" y="571">internal/dedup</text>
+  <text class="body" x="737" y="591">keys per topic</text>
+  <rect class="add" x="726" y="548" width="150" height="56" rx="8" fill-opacity="0.18" stroke-width="2" opacity="0"><animate attributeName="opacity" dur="24s" repeatCount="indefinite" values="0;0;1;0;0;1;0;0" keyTimes="0;0.1917;0.2083;0.2625;0.525;0.5417;0.5958;1"/></rect>
+
+  <!-- cells: caches and WALs, one row per topic -->
   <g>
-    <rect class="cell" x="432" y="196" width="18" height="18" rx="3"/>
-    <rect class="cell" x="456" y="196" width="18" height="18" rx="3"/>
-    <rect class="cell" x="480" y="196" width="18" height="18" rx="3"/>
-    <rect class="cell" x="504" y="196" width="18" height="18" rx="3"/>
-    <rect class="cell" x="528" y="196" width="18" height="18" rx="3"/>
-    <rect class="cell" x="552" y="196" width="18" height="18" rx="3"/>
-    <rect class="range" x="528" y="196" width="18" height="18" rx="3" opacity="0">
-      <animate attributeName="opacity" dur="6s" repeatCount="indefinite"
-               values="0;0;1;0.25;0" keyTimes="0;0.39;0.41;0.5;1"/>
-    </rect>
-    <rect class="follow" x="552" y="196" width="18" height="18" rx="3" opacity="0">
-      <animate attributeName="opacity" dur="6s" repeatCount="indefinite"
-               values="0;0;1;0.25;0.25" keyTimes="0;0.56;0.58;0.9;1"/>
-    </rect>
+    <rect class="cell" x="563" y="208" width="18" height="18" rx="3"/>
+    <text class="tiny" x="568.5" y="221">1</text>
   </g>
-
   <g>
-    <rect class="recon" x="430" y="194" width="142" height="22" rx="4" fill-opacity="0" stroke-width="2" opacity="0">
-      <animate attributeName="opacity" dur="6s" repeatCount="indefinite"
-               values="0;0;1;0;0;1;0;0" keyTimes="0;0.69;0.71;0.75;0.89;0.91;0.97;1"/>
-    </rect>
+    <rect class="cell" x="585" y="208" width="18" height="18" rx="3"/>
+    <text class="tiny" x="590.5" y="221">2</text>
   </g>
-
-  <!-- WAL cells -->
   <g>
-    <rect class="cell" x="822" y="196" width="18" height="18" rx="3"/>
-    <rect class="cell" x="846" y="196" width="18" height="18" rx="3"/>
-    <rect class="cell" x="870" y="196" width="18" height="18" rx="3"/>
-    <rect class="cell" x="894" y="196" width="18" height="18" rx="3"/>
-    <rect class="cell" x="918" y="196" width="18" height="18" rx="3"/>
-    <rect class="cell" x="942" y="196" width="18" height="18" rx="3"/>
-    <text class="tiny" x="828" y="208">1</text>
-    <text class="tiny" x="852" y="208">2</text>
-    <text class="tiny" x="876" y="208">3</text>
-    <text class="tiny" x="900" y="208">4</text>
-    <text class="tiny" x="924" y="208">5</text>
-    <rect class="add" x="942" y="196" width="18" height="18" rx="3" opacity="0">
-      <animate attributeName="opacity" dur="6s" repeatCount="indefinite"
-               values="0;0;1;0.25;0.25" keyTimes="0;0.32;0.34;0.9;1"/>
-    </rect>
-    <text class="tiny" x="948" y="208">6</text>
+    <rect class="cell" x="607" y="208" width="18" height="18" rx="3"/>
+    <text class="tiny" x="612.5" y="221">3</text>
   </g>
+  <g>
+    <rect class="cell" x="629" y="208" width="18" height="18" rx="3"/>
+    <text class="tiny" x="634.5" y="221">4</text>
+  </g>
+  <g>
+    <rect class="cell" x="651" y="208" width="18" height="18" rx="3"/>
+    <text class="tiny" x="656.5" y="221">5</text>
+  </g>
+  <g opacity="0"><animate attributeName="opacity" dur="24s" repeatCount="indefinite" values="0;0;1;1;1" keyTimes="0;0.4;0.4125;0.425;1"/>
+    <rect class="cell" x="673" y="208" width="18" height="18" rx="3"/>
+    <rect class="follow" x="673" y="208" width="18" height="18" rx="3" opacity="0"><animate attributeName="opacity" dur="24s" repeatCount="indefinite" values="0;0;1;0.35;0.35" keyTimes="0;0.4;0.4125;0.525;1"/></rect>
+    <text class="tiny" x="678.5" y="221">6</text>
+  </g>
+  <g>
+    <rect class="cell" x="911" y="208" width="18" height="18" rx="3"/>
+    <text class="tiny" x="916.5" y="221">1</text>
+  </g>
+  <g>
+    <rect class="cell" x="933" y="208" width="18" height="18" rx="3"/>
+    <text class="tiny" x="938.5" y="221">2</text>
+  </g>
+  <g>
+    <rect class="cell" x="955" y="208" width="18" height="18" rx="3"/>
+    <text class="tiny" x="960.5" y="221">3</text>
+  </g>
+  <g>
+    <rect class="cell" x="977" y="208" width="18" height="18" rx="3"/>
+    <text class="tiny" x="982.5" y="221">4</text>
+  </g>
+  <g>
+    <rect class="cell" x="999" y="208" width="18" height="18" rx="3"/>
+    <text class="tiny" x="1004.5" y="221">5</text>
+  </g>
+  <g opacity="0"><animate attributeName="opacity" dur="24s" repeatCount="indefinite" values="0;0;1;1;1" keyTimes="0;0.2625;0.275;0.2875;1"/>
+    <rect class="cell" x="1021" y="208" width="18" height="18" rx="3"/>
+    <rect class="add" x="1021" y="208" width="18" height="18" rx="3" opacity="0"><animate attributeName="opacity" dur="24s" repeatCount="indefinite" values="0;0;1;0.35;0.35" keyTimes="0;0.2625;0.275;0.3875;1"/></rect>
+    <text class="tiny" x="1026.5" y="221">6</text>
+  </g>
+  <g>
+    <rect class="cell" x="563" y="296" width="18" height="18" rx="3"/>
+    <text class="tiny" x="568.5" y="309">1</text>
+  </g>
+  <g>
+    <rect class="cell" x="585" y="296" width="18" height="18" rx="3"/>
+    <text class="tiny" x="590.5" y="309">2</text>
+  </g>
+  <g opacity="0"><animate attributeName="opacity" dur="24s" repeatCount="indefinite" values="0;0;1;1;1" keyTimes="0;0.7333;0.7458;0.7583;1"/>
+    <rect class="cell" x="607" y="296" width="18" height="18" rx="3"/>
+    <rect class="follow" x="607" y="296" width="18" height="18" rx="3" opacity="0"><animate attributeName="opacity" dur="24s" repeatCount="indefinite" values="0;0;1;0.35;0.35" keyTimes="0;0.7333;0.7458;0.8583;1"/></rect>
+    <text class="tiny" x="612.5" y="309">3</text>
+  </g>
+  <g>
+    <rect class="cell" x="911" y="296" width="18" height="18" rx="3"/>
+    <text class="tiny" x="916.5" y="309">1</text>
+  </g>
+  <g>
+    <rect class="cell" x="933" y="296" width="18" height="18" rx="3"/>
+    <text class="tiny" x="938.5" y="309">2</text>
+  </g>
+  <g opacity="0"><animate attributeName="opacity" dur="24s" repeatCount="indefinite" values="0;0;1;1;1" keyTimes="0;0.5958;0.6083;0.6208;1"/>
+    <rect class="cell" x="955" y="296" width="18" height="18" rx="3"/>
+    <rect class="add" x="955" y="296" width="18" height="18" rx="3" opacity="0"><animate attributeName="opacity" dur="24s" repeatCount="indefinite" values="0;0;1;0.35;0.35" keyTimes="0;0.5958;0.6083;0.7208;1"/></rect>
+    <text class="tiny" x="960.5" y="309">3</text>
+  </g>
+  <rect class="range" x="563" y="296" width="18" height="18" rx="3" opacity="0"><animate attributeName="opacity" dur="24s" repeatCount="indefinite" values="0;0;0.8;0;0" keyTimes="0;0.1583;0.1667;0.25;1"/></rect>
+  <rect class="recon" x="561" y="294" width="66" height="22" rx="4" fill-opacity="0" stroke-width="2" opacity="0"><animate attributeName="opacity" dur="24s" repeatCount="indefinite" values="0;0;1;0;0;1;0;0" keyTimes="0;0.8083;0.8208;0.8458;0.9583;0.9708;0.9917;1"/></rect>
 
   <!-- lanes -->
-  <text class="lane add txt" x="42" y="220">Add</text>
-  <path class="add line" d="M150,228 H850" marker-end="url(#m-add)"/>
+  <text class="lane add txt" x="41" y="233">Add</text>
+  <path class="add line" d="M140,242 H940" marker-end="url(#m-add)"/>
+  <text class="lane add txt" x="41" y="321">Add topic="orders"</text>
+  <path class="add line" d="M140,330 H940" marker-end="url(#m-add)"/>
+  <text class="lane follow txt" x="911" y="278">follower</text>
+  <path class="follow line" d="M940,262 H630" marker-end="url(#m-follow)"/>
+  <text class="lane follow txt" x="911" y="368">follower</text>
+  <path class="follow line" d="M940,352 H630" marker-end="url(#m-follow)"/>
+  <path class="follow dash" d="M630,352 V382"/>
+  <text class="lane follow txt" x="638" y="372">notify()</text>
+  <text class="lane tail txt" x="41" y="373">ReadOffset "orders"</text>
+  <path class="tail line" d="M630,382 H140" marker-end="url(#m-tail)"/>
+  <text class="lane range txt" x="41" y="411">ReadRange "orders"</text>
+  <path class="range line" d="M140,420 H630" marker-start="url(#m-range)" marker-end="url(#m-range)"/>
+  <text class="lane range txt" x="696" y="439">miss → ReadEach(id, end)</text>
+  <path class="range dash" d="M630,420 V446 H936" marker-end="url(#m-range)"/>
+  <text class="lane recon txt" x="41" y="473">ReconcileCache</text>
+  <path class="recon line" d="M140,482 H630" marker-end="url(#m-recon)"/>
+  <text class="lane recon txt" x="737" y="497">ReadEach(range)</text>
+  <path class="recon dash" d="M936,504 H634" marker-end="url(#m-recon)"/>
 
-  <text class="lane follow txt" x="822" y="250">follower</text>
-  <path class="follow line" d="M850,258 H500" marker-end="url(#m-follow)"/>
-  <path class="follow dash" d="M500,258 V288"/>
-  <text class="lane follow txt" x="508" y="277">notify()</text>
-
-  <text class="lane tail txt" x="42" y="280">ReadOffset</text>
-  <path class="tail line" d="M500,288 H150" marker-end="url(#m-tail)"/>
-
-  <text class="lane range txt" x="42" y="310">ReadRange</text>
-  <path class="range line" d="M150,318 H500" marker-start="url(#m-range)" marker-end="url(#m-range)"/>
-  <path class="range dash" d="M500,318 V348 H846" marker-end="url(#m-range)"/>
-  <text class="lane range txt" x="627" y="368">miss → ReadEach(id, end)</text>
-
-  <text class="lane recon txt" x="42" y="384">ReconcileCache</text>
-  <path class="recon line" d="M150,392 H500" marker-end="url(#m-recon)"/>
-  <path class="recon dash" d="M846,412 H504" marker-end="url(#m-recon)"/>
-  <text class="lane recon txt" x="627" y="432">ReadEach(range)</text>
+  <!-- topic entries: each Add goes through its own -->
+  <rect class="cell" x="389" y="229" width="128" height="26" rx="5"/>
+  <rect class="add" x="389" y="229" width="128" height="26" rx="5" fill-opacity="0.25" stroke-width="2" opacity="0"><animate attributeName="opacity" dur="24s" repeatCount="indefinite" values="0;0;1;1;0;0" keyTimes="0;0.0833;0.0958;0.1458;0.1667;1"/></rect>
+  <text class="title" x="453" y="247" text-anchor="middle">""</text>
+  <rect class="cell" x="389" y="317" width="128" height="26" rx="5"/>
+  <rect class="add" x="389" y="317" width="128" height="26" rx="5" fill-opacity="0.25" stroke-width="2" opacity="0"><animate attributeName="opacity" dur="24s" repeatCount="indefinite" values="0;0;1;1;0;0" keyTimes="0;0.4167;0.4292;0.4792;0.5;1"/></rect>
+  <text class="title" x="453" y="335" text-anchor="middle">"orders"</text>
 
   <!-- notify pulse -->
-  <circle class="follow" cx="500" cy="258" r="4" fill-opacity="0" stroke-width="2" opacity="0">
-    <animate attributeName="r" dur="6s" repeatCount="indefinite"
-             values="4;4;18;18" keyTimes="0;0.57;0.66;1"/>
-    <animate attributeName="opacity" dur="6s" repeatCount="indefinite"
-             values="0;0;0.9;0;0" keyTimes="0;0.565;0.575;0.66;1"/>
-  </circle>
+  <circle class="follow" cx="630" cy="352" r="4" fill-opacity="0" stroke-width="2" opacity="0"><animate attributeName="r" dur="24s" repeatCount="indefinite" values="4;4;20;20" keyTimes="0;0.7333;0.8;1"/><animate attributeName="opacity" dur="24s" repeatCount="indefinite" values="0;0;0.9;0;0" keyTimes="0;0.7292;0.7375;0.8;1"/></circle>
+
+  <!-- the tail on "orders" waits until its own topic has a record -->
+  <g><animate attributeName="opacity" dur="24s" repeatCount="indefinite" values="1;1;0;0;1" keyTimes="0;0.7417;0.75;0.9833;1"/>
+    <circle class="tail" cx="630" cy="382" r="6" fill-opacity="0" stroke-width="2"/>
+  <text class="lane tail txt" x="560" y="400">waiting</text>
+  </g>
 
   <!-- moving records -->
   <circle class="add" r="6" opacity="0">
-    <animateMotion dur="6s" repeatCount="indefinite" path="M150,228 H850"
-                   keyPoints="0;1;1" keyTimes="0;0.33;1" calcMode="linear"/>
-    <animate attributeName="opacity" dur="6s" repeatCount="indefinite"
-             values="0;1;1;0;0" keyTimes="0;0.02;0.31;0.34;1"/>
+    <animateMotion dur="24s" repeatCount="indefinite" path="M140,242 H940" calcMode="linear" keyPoints="0;0;1;1" keyTimes="0;0.0125;0.2625;1"/>
+    <animate attributeName="opacity" dur="24s" repeatCount="indefinite" values="0;0;1;1;0;0" keyTimes="0;0.0125;0.0208;0.2625;0.275;1"/>
   </circle>
-
   <circle class="follow" r="6" opacity="0">
-    <animateMotion dur="6s" repeatCount="indefinite" path="M850,258 H500"
-                   keyPoints="0;0;1;1" keyTimes="0;0.35;0.57;1" calcMode="linear"/>
-    <animate attributeName="opacity" dur="6s" repeatCount="indefinite"
-             values="0;0;1;1;0;0" keyTimes="0;0.34;0.36;0.55;0.58;1"/>
+    <animateMotion dur="24s" repeatCount="indefinite" path="M940,262 H630" calcMode="linear" keyPoints="0;0;1;1" keyTimes="0;0.275;0.4;1"/>
+    <animate attributeName="opacity" dur="24s" repeatCount="indefinite" values="0;0;1;1;0;0" keyTimes="0;0.275;0.2833;0.4;0.4125;1"/>
   </circle>
-
+  <circle class="add" r="6" opacity="0">
+    <animateMotion dur="24s" repeatCount="indefinite" path="M140,330 H940" calcMode="linear" keyPoints="0;0;1;1" keyTimes="0;0.3458;0.5958;1"/>
+    <animate attributeName="opacity" dur="24s" repeatCount="indefinite" values="0;0;1;1;0;0" keyTimes="0;0.3458;0.3542;0.5958;0.6083;1"/>
+  </circle>
+  <circle class="follow" r="6" opacity="0">
+    <animateMotion dur="24s" repeatCount="indefinite" path="M940,352 H630" calcMode="linear" keyPoints="0;0;1;1" keyTimes="0;0.6083;0.7333;1"/>
+    <animate attributeName="opacity" dur="24s" repeatCount="indefinite" values="0;0;1;1;0;0" keyTimes="0;0.6083;0.6167;0.7333;0.7458;1"/>
+  </circle>
   <circle class="tail" r="6" opacity="0">
-    <animateMotion dur="6s" repeatCount="indefinite" path="M500,288 H150"
-                   keyPoints="0;0;1;1" keyTimes="0;0.6;0.88;1" calcMode="linear"/>
-    <animate attributeName="opacity" dur="6s" repeatCount="indefinite"
-             values="0;0;1;1;0;0" keyTimes="0;0.59;0.61;0.86;0.89;1"/>
+    <animateMotion dur="24s" repeatCount="indefinite" path="M630,382 H140" calcMode="linear" keyPoints="0;0;1;1" keyTimes="0;0.75;0.9583;1"/>
+    <animate attributeName="opacity" dur="24s" repeatCount="indefinite" values="0;0;1;1;0;0" keyTimes="0;0.75;0.7583;0.9583;0.9708;1"/>
   </circle>
-
   <circle class="range" r="6" opacity="0">
-    <animateMotion dur="6s" repeatCount="indefinite" path="M150,318 H500"
-                   keyPoints="0;0;1;1;0;0" keyTimes="0;0.05;0.2;0.4;0.5;1" calcMode="linear"/>
-    <animate attributeName="opacity" dur="6s" repeatCount="indefinite"
-             values="0;0;1;1;0;0" keyTimes="0;0.04;0.06;0.49;0.51;1"/>
+    <animateMotion dur="24s" repeatCount="indefinite" path="M140,420 H630" calcMode="linear" keyPoints="0;0;1;1;0;0" keyTimes="0;0.0333;0.1667;0.375;0.5083;1"/>
+    <animate attributeName="opacity" dur="24s" repeatCount="indefinite" values="0;0;1;1;0;0" keyTimes="0;0.0333;0.0417;0.5083;0.5208;1"/>
   </circle>
-
   <circle class="range" r="5" opacity="0">
-    <animateMotion dur="6s" repeatCount="indefinite" path="M500,318 V348 H846"
-                   keyPoints="0;0;1;0;0" keyTimes="0;0.2;0.3;0.4;1" calcMode="linear"/>
-    <animate attributeName="opacity" dur="6s" repeatCount="indefinite"
-             values="0;0;1;1;0;0" keyTimes="0;0.19;0.21;0.39;0.41;1"/>
+    <animateMotion dur="24s" repeatCount="indefinite" path="M630,420 V446 H936" calcMode="linear" keyPoints="0;0;1;0;0" keyTimes="0;0.175;0.275;0.375;1"/>
+    <animate attributeName="opacity" dur="24s" repeatCount="indefinite" values="0;0;1;1;0;0" keyTimes="0;0.175;0.1833;0.375;0.3875;1"/>
   </circle>
-
   <circle class="recon" r="6" opacity="0">
-    <animateMotion dur="6s" repeatCount="indefinite" path="M150,392 H500"
-                   keyPoints="0;0;1;1" keyTimes="0;0.6;0.7;1" calcMode="linear"/>
-    <animate attributeName="opacity" dur="6s" repeatCount="indefinite"
-             values="0;0;1;1;0;0" keyTimes="0;0.59;0.61;0.69;0.71;1"/>
+    <animateMotion dur="24s" repeatCount="indefinite" path="M140,482 H630" calcMode="linear" keyPoints="0;0;1;1" keyTimes="0;0.6417;0.8083;1"/>
+    <animate attributeName="opacity" dur="24s" repeatCount="indefinite" values="0;0;1;1;0;0" keyTimes="0;0.6417;0.65;0.8083;0.8208;1"/>
   </circle>
-
   <circle class="recon" r="5" opacity="0">
-    <animateMotion dur="6s" repeatCount="indefinite" path="M846,412 H504"
-                   keyPoints="0;0;1;1" keyTimes="0;0.75;0.9;1" calcMode="linear"/>
-    <animate attributeName="opacity" dur="6s" repeatCount="indefinite"
-             values="0;0;1;1;0;0" keyTimes="0;0.74;0.76;0.89;0.91;1"/>
+    <animateMotion dur="24s" repeatCount="indefinite" path="M936,504 H634" calcMode="linear" keyPoints="0;0;1;1" keyTimes="0;0.8458;0.9583;1"/>
+    <animate attributeName="opacity" dur="24s" repeatCount="indefinite" values="0;0;1;1;0;0" keyTimes="0;0.8458;0.8542;0.9583;0.9708;1"/>
   </circle>
 
   <!-- legend -->
-  <circle class="add" cx="38" cy="470" r="5"/>
-  <text class="body" x="52" y="474">Add — dedup check, then append; the WAL LSN becomes the record ID</text>
-  <circle class="follow" cx="38" cy="494" r="5"/>
-  <text class="body" x="52" y="498">follower — waiting WAL records go into the cache, then one notify()</text>
-  <circle class="tail" cx="38" cy="518" r="5"/>
-  <text class="body" x="52" y="522">ReadOffset — drains what exists, then waits on its own Watch() channel</text>
-  <circle class="range" cx="38" cy="542" r="5"/>
-  <text class="body" x="52" y="546">ReadRange — clamped in storage, then served from the cache</text>
-  <circle class="range" cx="38" cy="566" r="5" fill-opacity="0" stroke-width="2"/>
-  <text class="body" x="52" y="570">cache miss — reads the rest of the range in one pass, without caching it</text>
-  <circle class="recon" cx="38" cy="590" r="5"/>
-  <text class="body" x="52" y="594">ReconcileCache — clears the cache, then reloads the newest cache_size records</text>
+  <circle class="add" cx="38" cy="566" r="5"/>
+  <text class="body" x="52" y="570">Add — goes to the stream of its topic; dedup check, then append</text>
+  <circle class="follow" cx="38" cy="592" r="5"/>
+  <text class="body" x="52" y="596">follower — waiting WAL records go into the topic's cache, then one notify()</text>
+  <circle class="tail" cx="38" cy="618" r="5"/>
+  <text class="body" x="52" y="622">ReadOffset — waits on its own topic; writes to another do not wake it</text>
+  <circle class="range" cx="38" cy="644" r="5"/>
+  <text class="body" x="52" y="648">ReadRange — clamped in storage, then served from the topic's cache</text>
+  <circle class="range" cx="38" cy="670" r="5" fill-opacity="0" stroke-width="2"/>
+  <text class="body" x="52" y="674">cache miss — reads the rest of the range in one pass, without caching it</text>
+  <circle class="recon" cx="38" cy="696" r="5"/>
+  <text class="body" x="52" y="700">ReconcileCache — clears the topic's cache, then reloads the newest cache_size records</text>
 </svg>

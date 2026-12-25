@@ -11,11 +11,11 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/durationpb"
-	"google.golang.org/protobuf/types/known/emptypb"
 
 	stratusv1 "github.com/barnowlsnest/stratus/api/grpc/stratus/v1"
 	"github.com/barnowlsnest/stratus/internal/storage"
 	"github.com/barnowlsnest/stratus/internal/stream"
+	"github.com/barnowlsnest/stratus/internal/topics"
 )
 
 // ErrShuttingDown ends ReadOffset tails once Shutdown is called.
@@ -56,28 +56,42 @@ type (
 		ReconcileCache(ctx context.Context) error
 	}
 
+	// Topics finds the stream of a topic.
+	Topics interface {
+		// Get returns topics.ErrNotFound for an unknown topic.
+		Get(name string) (Stream, error)
+		// GetOrCreate is Get for an Add of records: it creates an unknown topic.
+		GetOrCreate(ctx context.Context, name string, records []*storage.Record) (Stream, error)
+		// StopCreating makes GetOrCreate fail for an unknown topic. It must not block.
+		StopCreating()
+	}
+
 	Server struct {
 		stratusv1.UnsafeStreamServiceServer
-		stream Stream
+		topics Topics
 		// shutdown is closed by Shutdown; ReadOffset tails watch it.
 		shutdown     chan struct{}
 		shutdownOnce sync.Once
 	}
 )
 
-func New(s Stream) *Server {
+func New(t Topics) *Server {
 	return &Server{
-		stream:   s,
+		topics:   t,
 		shutdown: make(chan struct{}),
 	}
 }
 
 // Shutdown ends every open ReadOffset tail, and every one opened after it, with
-// ErrShuttingDown. Unary RPCs are not affected. Calling it again does nothing.
+// ErrShuttingDown, and an Add can no longer create a topic. Other unary RPCs are
+// not affected. Calling it again does nothing.
 // Call it before GracefulStop: a tail otherwise runs until its own timeout,
 // which can be 24h, and GracefulStop waits for it.
 func (s *Server) Shutdown() {
-	s.shutdownOnce.Do(func() { close(s.shutdown) })
+	s.shutdownOnce.Do(func() {
+		s.topics.StopCreating()
+		close(s.shutdown)
+	})
 }
 
 // tailDone reports whether a ReadOffset tail ends before its next read, and the
@@ -105,7 +119,13 @@ func (s *Server) Add(ctx context.Context, req *stratusv1.AddRequest) (*stratusv1
 		return nil, status.Error(codes.InvalidArgument, "no records to add")
 	}
 
-	res, err := s.stream.Add(ctx, toStorageRecords(req.GetRecords()))
+	records := toStorageRecords(req.GetRecords())
+	str, err := s.topics.GetOrCreate(ctx, req.GetTopic(), records)
+	if err != nil {
+		return nil, toStatus(err)
+	}
+
+	res, err := str.Add(ctx, records)
 	if err != nil {
 		return nil, toStatus(err)
 	}
@@ -121,7 +141,12 @@ func (s *Server) ReadRange(ctx context.Context, req *stratusv1.ReadRangeRequest)
 	ctx, cancel := withTimeout(ctx, req.GetTimeout())
 	defer cancel()
 
-	records, err := s.stream.Get(ctx, req.GetStartId(), req.GetEndId(), nil)
+	str, err := s.topics.Get(req.GetTopic())
+	if err != nil {
+		return nil, toStatus(err)
+	}
+
+	records, err := str.Get(ctx, req.GetStartId(), req.GetEndId(), nil)
 	if err != nil {
 		return nil, toStatus(err)
 	}
@@ -129,9 +154,25 @@ func (s *Server) ReadRange(ctx context.Context, req *stratusv1.ReadRangeRequest)
 	return &stratusv1.ReadResponse{Records: toOutputRecords(records)}, nil
 }
 
-func (s *Server) ReadOffset(req *stratusv1.ReadOffsetRequest, str grpc.ServerStreamingServer[stratusv1.ReadResponse]) error {
+// lastRequested is the last ID of a read of maxRecords, at least 1, records from
+// startID, or the largest ID when there are fewer left.
+func lastRequested(startID, maxRecords uint64) uint64 {
+	endID := startID + maxRecords - 1
+	if endID < startID {
+		return ^uint64(0)
+	}
+
+	return endID
+}
+
+func (s *Server) ReadOffset(req *stratusv1.ReadOffsetRequest, sender grpc.ServerStreamingServer[stratusv1.ReadResponse]) error {
 	if req.GetMaxRecords() == 0 {
 		return status.Error(codes.InvalidArgument, "max_records must be greater than zero")
+	}
+
+	str, err := s.topics.Get(req.GetTopic())
+	if err != nil {
+		return toStatus(err)
 	}
 
 	requested := req.GetTimeout().AsDuration()
@@ -139,18 +180,15 @@ func (s *Server) ReadOffset(req *stratusv1.ReadOffsetRequest, str grpc.ServerStr
 		return status.Error(codes.InvalidArgument, "timeout must not exceed "+readOffsetMaxTimeout.String())
 	}
 
-	ctx, cancel := context.WithTimeout(str.Context(), max(readOffsetMinTimeout, requested))
+	ctx, cancel := context.WithTimeout(sender.Context(), max(readOffsetMinTimeout, requested))
 	defer cancel()
 
 	startID := req.GetStartId()
-	endID := startID + req.GetMaxRecords() - 1
-	if endID < startID {
-		endID = ^uint64(0)
-	}
+	endID := lastRequested(startID, req.GetMaxRecords())
 
 	// Watch before the first read so no new record between a read and the wait
 	// is missed.
-	wake, stopWatching := s.stream.Watch()
+	wake, stopWatching := str.Watch()
 	defer stopWatching()
 
 	nextID := startID
@@ -165,7 +203,7 @@ func (s *Server) ReadOffset(req *stratusv1.ReadOffsetRequest, str grpc.ServerStr
 			return err
 		}
 
-		firstID := s.stream.FirstID()
+		firstID := str.FirstID()
 		if firstID > 0 && nextID < firstID {
 			return toStatus(storage.ErrOutOfBounds)
 		}
@@ -173,7 +211,7 @@ func (s *Server) ReadOffset(req *stratusv1.ReadOffsetRequest, str grpc.ServerStr
 		// GetBatch bounds each message by record count and payload bytes, so a
 		// tail far behind catches up in steps instead of in one oversized message.
 		var err error
-		recs, err = s.stream.GetBatch(ctx, nextID, endID, recs)
+		recs, err = str.GetBatch(ctx, nextID, endID, recs)
 		switch {
 		case errors.Is(err, context.DeadlineExceeded), errors.Is(err, context.Canceled):
 			return nil
@@ -192,7 +230,7 @@ func (s *Server) ReadOffset(req *stratusv1.ReadOffsetRequest, str grpc.ServerStr
 			// reading does not see Shutdown. The forced stop at shutdown_timeout
 			// closes its connection; gRPC allows no safe earlier way out, as Send
 			// must not run after the handler returns.
-			err := str.Send(&stratusv1.ReadResponse{Records: out})
+			err := sender.Send(&stratusv1.ReadResponse{Records: out})
 			release()
 			if err != nil {
 				return err
@@ -213,7 +251,12 @@ func (s *Server) ReadOffset(req *stratusv1.ReadOffsetRequest, str grpc.ServerStr
 }
 
 func (s *Server) Delete(ctx context.Context, req *stratusv1.DeleteRequest) (*stratusv1.DeleteResponse, error) {
-	res, err := s.stream.Del(ctx, req.GetEndId())
+	str, err := s.topics.Get(req.GetTopic())
+	if err != nil {
+		return nil, toStatus(err)
+	}
+
+	res, err := str.Del(ctx, req.GetEndId())
 	if err != nil {
 		return nil, toStatus(err)
 	}
@@ -224,12 +267,17 @@ func (s *Server) Delete(ctx context.Context, req *stratusv1.DeleteRequest) (*str
 	}, nil
 }
 
-func (s *Server) ReconcileCache(ctx context.Context, _ *emptypb.Empty) (*stratusv1.ReconcileCacheResponse, error) {
-	if err := s.stream.ReconcileCache(ctx); err != nil {
+func (s *Server) ReconcileCache(ctx context.Context, req *stratusv1.ReconcileCacheRequest) (*stratusv1.ReconcileCacheResponse, error) {
+	str, err := s.topics.Get(req.GetTopic())
+	if err != nil {
 		return nil, toStatus(err)
 	}
 
-	i := s.stream.Info()
+	if err := str.ReconcileCache(ctx); err != nil {
+		return nil, toStatus(err)
+	}
+
+	i := str.Info()
 	streamRange := &stratusv1.Range{
 		Start: i.FirstID,
 		End:   i.LastID,
@@ -240,8 +288,13 @@ func (s *Server) ReconcileCache(ctx context.Context, _ *emptypb.Empty) (*stratus
 	}, nil
 }
 
-func (s *Server) GetStreamInfo(context.Context, *emptypb.Empty) (*stratusv1.GetStreamInfoResponse, error) {
-	i := s.stream.Info()
+func (s *Server) GetStreamInfo(_ context.Context, req *stratusv1.GetStreamInfoRequest) (*stratusv1.GetStreamInfoResponse, error) {
+	str, err := s.topics.Get(req.GetTopic())
+	if err != nil {
+		return nil, toStatus(err)
+	}
+
+	i := str.Info()
 	streamRange := &stratusv1.Range{
 		Start: i.FirstID,
 		End:   i.LastID,
@@ -355,8 +408,15 @@ func toStatus(err error) error {
 		errors.Is(err, storage.ErrEmptyRecord),
 		errors.Is(err, storage.ErrNilRecord),
 		errors.Is(err, storage.ErrEmptyDedupKey),
+		errors.Is(err, topics.ErrNameTooLong),
 		errors.Is(err, wal.ErrRecordTooLarge):
 		return status.Error(codes.InvalidArgument, err.Error())
+	case errors.Is(err, topics.ErrNotFound):
+		return status.Error(codes.NotFound, err.Error())
+	case errors.Is(err, topics.ErrLimit):
+		return status.Error(codes.ResourceExhausted, err.Error())
+	case errors.Is(err, topics.ErrStopping):
+		return status.Error(codes.Unavailable, ErrShuttingDown.Error())
 	case errors.Is(err, stream.ErrAllSkipped):
 		return status.Error(codes.AlreadyExists, err.Error())
 	case errors.Is(err, ErrShuttingDown),

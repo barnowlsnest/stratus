@@ -18,6 +18,7 @@ func NewOffset(client *stratusv1.Client) (*cobra.Command, error) {
 		Args:    cobra.NoArgs,
 		RunE:    runOffsetFunc(client),
 	}
+	addTopicFlag(tailCmd)
 
 	tailCmd.Flags().Uint64P(flagStartID, "s", 0, "id of the first record to read")
 	tailCmd.Flags().Uint64P(flagMaxRecords, "m", 0, "maximum number of records to read before exiting")
@@ -39,6 +40,11 @@ func runOffsetFunc(client *stratusv1.Client) func(cmd *cobra.Command, args []str
 			return err
 		}
 
+		topic, err := topicOption(cmd)
+		if err != nil {
+			return err
+		}
+
 		startID, err := cmd.Flags().GetUint64(flagStartID)
 		if err != nil {
 			return err
@@ -54,7 +60,7 @@ func runOffsetFunc(client *stratusv1.Client) func(cmd *cobra.Command, args []str
 			return err
 		}
 
-		tail, err := client.ReadOffset(ctx, startID, maxRecords, t)
+		tail, err := client.ReadOffset(ctx, startID, maxRecords, t, topic)
 		if err != nil {
 			return err
 		}

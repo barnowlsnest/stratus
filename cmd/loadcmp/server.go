@@ -16,7 +16,6 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/backoff"
 	"google.golang.org/grpc/credentials/insecure"
-	"google.golang.org/protobuf/types/known/emptypb"
 
 	pb "github.com/barnowlsnest/stratus/api/grpc/stratus/v1"
 )
@@ -167,7 +166,7 @@ func (s *server) waitReady(ctx context.Context) error {
 		}
 	}()
 
-	if _, err := s.clients[0].GetStreamInfo(ctx, &emptypb.Empty{}, grpc.WaitForReady(true)); err != nil {
+	if _, err := s.clients[0].GetStreamInfo(ctx, &pb.GetStreamInfoRequest{}, grpc.WaitForReady(true)); err != nil {
 		return errors.Join(err, context.Cause(ctx))
 	}
 

@@ -97,7 +97,7 @@ func (s *StopSuite) serve(str server.Stream) (grpcServer *grpc.Server, apiServer
 
 	lis := bufconn.Listen(1 << 20)
 	grpcServer = grpc.NewServer()
-	apiServer = server.New(str)
+	apiServer = server.New(oneTopic{str})
 	stratusv1.RegisterStreamServiceServer(grpcServer, apiServer)
 
 	served := make(chan struct{})
@@ -459,3 +459,16 @@ func (s *StartSuite) TestWaitForStream() {
 		})
 	}
 }
+
+// oneTopic is a Topics where every topic is str.
+type oneTopic struct {
+	str server.Stream
+}
+
+func (t oneTopic) Get(string) (server.Stream, error) { return t.str, nil }
+
+func (t oneTopic) GetOrCreate(context.Context, string, []*storage.Record) (server.Stream, error) {
+	return t.str, nil
+}
+
+func (oneTopic) StopCreating() {}
