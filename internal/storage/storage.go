@@ -48,9 +48,10 @@ type (
 		// after New.
 		clock  writeClock
 		subsWG sync.WaitGroup
-		// failed ends, with the panic as its cause, when a panic on the WAL
-		// writer goroutine may have left the dedup keys half-updated. It ends
-		// every subscription with that cause, and Prepare then writes nothing.
+		// failed ends, with its cause, when a panic on the WAL writer goroutine
+		// may have left the dedup keys half-updated, or when the WAL is broken
+		// (wal.ErrBroken) and refuses every write until reopened. It ends every
+		// subscription with that cause, and Prepare then writes nothing.
 		failed *failure
 		// beforeSend, when set, runs in the subscription goroutine on every
 		// record before it is sent. Only tests set it.
@@ -266,6 +267,8 @@ func (s *Storage) Write(ctx context.Context, records []*Record) (*BatchWriteResu
 
 	ids, err := s.wal.AppendBatchWithHook(ctx, hook.payloads, hook)
 	if err != nil {
+		s.failIfBroken(err)
+
 		return nil, err
 	}
 
@@ -336,7 +339,8 @@ func (h *dedupHook) Commit() {}
 // Abort forgets the keys Prepare remembered, so a retry of the failed write is
 // not dropped as a duplicate. It also runs when the error wraps wal.ErrBroken
 // and records may be in the log: the WAL then refuses appends until reopened,
-// and the restart that reopens it restores the keys of those records.
+// Write fails the storage so the process restarts (see failIfBroken), and the
+// restart that reopens it restores the keys of those records.
 func (h *dedupHook) Abort() {
 	kept := make([]uint64, 0, len(h.keys))
 	for i, keep := range h.keep {
@@ -538,13 +542,35 @@ func (s *Storage) Del(ctx context.Context, upToID uint64) error {
 	}
 
 	if err := s.wal.TruncateContext(ctx, upToID); err != nil {
+		s.failIfBroken(err)
+
 		return err
 	}
 	if s.wal.FirstLSN() == upToID {
 		return nil
 	}
 
-	return s.wal.CutOffsetContext(ctx, upToID)
+	err := s.wal.CutOffsetContext(ctx, upToID)
+	s.failIfBroken(err)
+
+	return err
+}
+
+// failIfBroken fails the storage (see Storage.failed) when err wraps
+// wal.ErrBroken: the WAL then refuses every append, truncate and cut until it
+// is reopened, so the feed ends with err and the process restarts, instead of
+// running on with every write failing. The restart reopens the WAL, whose
+// recovery decides what a failed append left in the log, and restores the
+// dedup keys of what it did.
+func (s *Storage) failIfBroken(err error) {
+	if !errors.Is(err, wal.ErrBroken) {
+		return
+	}
+
+	if s.failed.Err() == nil {
+		sharedlog.Error(fmt.Errorf("storage: wal broken, writes refused until restart: %w", err))
+	}
+	s.failed.set(err)
 }
 
 // Subscription is a live feed of the records appended to the WAL.
@@ -559,8 +585,8 @@ func (sub *Subscription) Records() <-chan *Record {
 }
 
 // Err reports why the feed ended: a record that cannot be decoded, a follower
-// error, a panic in the feed, or the storage's failure after a panic on the WAL
-// writer goroutine (both wrap recovery.ErrPanic). It is nil when the subscription's context was canceled, which is a
+// error, a panic in the feed, or the storage's failure: a panic on the WAL
+// writer goroutine (both wrap recovery.ErrPanic) or a broken WAL (wal.ErrBroken). It is nil when the subscription's context was canceled, which is a
 // normal stop. Call it only after Records is closed.
 func (sub *Subscription) Err() error {
 	return sub.err

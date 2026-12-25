@@ -278,7 +278,7 @@ Returns the stream `range`, `cached_records` (entries currently in the LRU), `fs
 | `OUT_OF_RANGE`                   | requested range lies outside the stream window                               |
 | `ALREADY_EXISTS`                 | every record in the batch was a duplicate                                    |
 | `RESOURCE_EXHAUSTED`             | a request over `grpc_max_recv_msg_size` (default 4 MiB), e.g. an `Add` of a 4 MiB record, or a response over the client's receive limit, e.g. a large `ReadRange` to a default client |
-| `UNAVAILABLE`                    | the server is shutting down (open tails end with it), or its live feed of new records failed; retry later or on another server |
+| `UNAVAILABLE`                    | the server is shutting down (open tails end with it), its live feed of new records failed, or its WAL is broken and refuses writes (`Add`, `Delete`) until the restart; retry later or on another server |
 | `DEADLINE_EXCEEDED` / `CANCELED` | context expired or cancelled                                                 |
 | `INTERNAL`                       | anything else (WAL failures, a panic); the message is always `internal error`, and the cause is in the server log |
 
@@ -294,6 +294,17 @@ supervisor to restart it. After a panic in the dedup check, nothing more is writ
 restart: the batch that hit it, and any batch already waiting behind it, is not written and its
 `Add` fails with `INTERNAL`; an `Add` that arrives once the live feed has stopped gets
 `UNAVAILABLE`. The restart rebuilds the dedup keys from the WAL, so those batches can be sent again.
+
+### Broken WAL
+
+When the WAL cannot roll back a failed append (for example, a new segment file it can neither keep
+nor remove), it is broken: it refuses every append, truncate and cut until it is reopened. The
+server logs it at `ERROR` and then shuts down as after a panic outside a request: tails end with
+`UNAVAILABLE`, the WAL is closed, and it exits with code 1 for a supervisor to restart it. The
+`Add` or `Delete` that hit it fails with `UNAVAILABLE`, and so does every `Add` and `Delete` until
+the server stops. A failed append on a broken WAL may still have left its records in the log: the
+restart's WAL recovery decides what the log holds and rebuilds the dedup keys from it, so a batch
+retried after the restart is a duplicate if it did reach the log, and is written if it did not.
 
 ## Go client
 
