@@ -12,6 +12,7 @@ task sanity                            # go fmt, go vet, golangci-lint --fix, go
 task go-build-app                      # sanity, then ./dist/app/stratus
 task go-build-cli                      # sanity, then ./dist/cli/stratuscli
 task go-build-cli-dist                 # cross-built CLI binaries (linux amd64/arm64, darwin arm64)
+task load-compare                      # load test the working tree against origin/main (BASE=<ref>, flags after `--`)
 task buf-gen                           # regenerate api/grpc from proto/
 task docker-run                        # build the image and start compose.local.yaml
 task docker-run-cli -- info            # CLI in a container; args after `--` go to stratuscli
@@ -139,6 +140,13 @@ own DTOs (`dto.go`) so callers never import the protobuf package, which means a 
 needs a matching DTO/conversion change there.
 
 `cmd/cli` is a cobra CLI (one command per RPC) plus a bubbletea TUI (`--tui`) in `cmd/cli/tui`.
+
+`cmd/loadcmp` is a development tool, not shipped: it starts two server binaries in turn under the same
+load and prints Go benchmark lines for `benchstat -col /build`. Use it for changes to the stream, the
+tails or gRPC settings, where a Go benchmark cannot show whether a difference matters on a running
+server. It calls the generated stubs, not `stratusv1`, because it counts messages; its flow-control
+windows must stay equal to those `stratusv1.Dial` sets. CPU time and peak RSS come from the exited
+process, so they include startup and the preload.
 
 `ReadOffset` reads through `Stream.GetBatch`, which bounds each message: at most
 `max_batch_read_size` records (`storage.ClampBatch`) and `max_read_bytes` of encoded size, always
