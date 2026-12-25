@@ -360,7 +360,8 @@ func toStatus(err error) error {
 	case errors.Is(err, stream.ErrAllSkipped):
 		return status.Error(codes.AlreadyExists, err.Error())
 	case errors.Is(err, ErrShuttingDown),
-		errors.Is(err, stream.ErrFeedStopped):
+		errors.Is(err, stream.ErrFeedStopped),
+		errors.Is(err, wal.ErrBroken):
 		return status.Error(codes.Unavailable, err.Error())
 	case errors.Is(err, context.Canceled):
 		return status.Error(codes.Canceled, err.Error())

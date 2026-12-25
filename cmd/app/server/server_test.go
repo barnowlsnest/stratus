@@ -481,8 +481,8 @@ func (s *ServerSuite) TestAddRefusesZeroDedupKey() {
 	s.Equal(codes.InvalidArgument, status.Code(err), err)
 }
 
-// A server that is shutting down, and a stream whose live feed has failed,
-// both report UNAVAILABLE so clients retry elsewhere or later.
+// A server that is shutting down, a stream whose live feed has failed, and a
+// broken WAL all report UNAVAILABLE so clients retry elsewhere or later.
 func (s *ServerSuite) TestToStatusUnavailable() {
 	tests := []struct {
 		name string
@@ -490,6 +490,7 @@ func (s *ServerSuite) TestToStatusUnavailable() {
 	}{
 		{name: "shutting down", err: ErrShuttingDown},
 		{name: "feed stopped", err: stream.ErrFeedStopped},
+		{name: "wal broken", err: wal.ErrBroken},
 	}
 
 	for _, tc := range tests {

@@ -3,7 +3,8 @@ package storage
 import "sync"
 
 // failure is set once, with the first cause, and never cleared. It marks the
-// Storage as failed after a panic on the WAL writer goroutine.
+// Storage as failed after a panic on the WAL writer goroutine or once the WAL
+// is broken.
 type failure struct {
 	once sync.Once
 	done chan struct{}

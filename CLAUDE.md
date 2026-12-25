@@ -80,6 +80,11 @@ loop, `Storage.follow` one in the subscription goroutine (reported through `Subs
 and `dedupHook.Prepare` one on the WAL writer goroutine. Prepare's recover writes none of the batch
 and sets `Storage.failed` (a set-once failure, not a context) with the panic as its cause, which
 ends every subscription with it. From then on Prepare writes nothing, because the dedup keys may be half-updated; the restart rebuilds them from the WAL.
+A broken WAL (`wal.ErrBroken`: a failed append it could not roll back, after which it refuses every
+append, truncate and cut until reopened) takes the same path: `Storage.Write` and `Storage.Del`
+pass their WAL error to `failIfBroken`, which sets `Storage.failed` with it, and `toStatus` maps
+`wal.ErrBroken` to `UNAVAILABLE`. Tests break a real WAL by appending with its directory
+write-only (mode `0o300`) and a one-record segment size, so the roll cannot fsync the directory.
 `internal/recovery` turns a recovered value into an error wrapping `recovery.ErrPanic`, plus the stack.
 `Storage.beforeSend` and `Stream.beforeCache` are test-only hooks that let tests make those
 goroutines panic; tests make Prepare panic with a `storage.WithClock` clock that panics.
