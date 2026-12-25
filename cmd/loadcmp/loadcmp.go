@@ -8,12 +8,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log"
 	"os"
 	"os/signal"
 	"syscall"
 	"time"
 
+	"github.com/barnowlsnest/go-logslib/v2/pkg/logger"
 	"github.com/spf13/pflag"
 )
 
@@ -33,12 +33,14 @@ type (
 )
 
 func main() {
-	if err := run(); err != nil {
-		log.Fatal(err)
+	// The results go to stdout, so the log must not: sharedlog writes there.
+	log := logger.New(logger.Config{Level: logger.InfoLevel, Format: logger.TextFormat, Output: os.Stderr})
+	if err := run(log); err != nil {
+		log.Fatal(err.Error())
 	}
 }
 
-func run() error {
+func run(log *logger.Logger) error {
 	cfg, err := loadConfig(pflag.CommandLine)
 	if err != nil {
 		return err
@@ -47,11 +49,11 @@ func run() error {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
-	return compare(ctx, cfg, os.Stdout, os.Stderr)
+	return compare(ctx, cfg, os.Stdout, log)
 }
 
 // compare runs every scenario against both builds, cfg.Runs times each.
-func compare(ctx context.Context, cfg *config, out, progress io.Writer) error {
+func compare(ctx context.Context, cfg *config, out io.Writer, log *logger.Logger) error {
 	builds := []build{{name: "base", path: cfg.Base}, {name: "head", path: cfg.Head}}
 	scenarios := []scenario{{name: "Live", run: live}, {name: "CatchUp", run: catchUp}}
 
@@ -61,7 +63,11 @@ func compare(ctx context.Context, cfg *config, out, progress io.Writer) error {
 				// Alternate which build goes first, so that drift on the machine
 				// affects both the same way.
 				b := builds[(i+j)%len(builds)]
-				_, _ = fmt.Fprintf(progress, "run %d/%d: %s, %s\n", i+1, cfg.Runs, sc.name, b.name)
+				log.Info("run started",
+					logger.IntField("run", i+1),
+					logger.IntField("runs", cfg.Runs),
+					logger.StringField("scenario", sc.name),
+					logger.StringField("build", b.name))
 
 				res, used, err := runOnce(ctx, sc, b, cfg)
 				if err != nil {

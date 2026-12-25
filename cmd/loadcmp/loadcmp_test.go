@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/barnowlsnest/go-logslib/v2/pkg/logger"
 	"github.com/stretchr/testify/suite"
 )
 
@@ -19,6 +20,10 @@ type LoadcmpTestSuite struct {
 
 func TestLoadcmpSuite(t *testing.T) {
 	suite.Run(t, new(LoadcmpTestSuite))
+}
+
+func discardLog() *logger.Logger {
+	return logger.New(logger.Config{Output: io.Discard})
 }
 
 // TestCompare runs both scenarios against a real server, built from this tree.
@@ -32,7 +37,7 @@ func (s *LoadcmpTestSuite) TestCompare() {
 
 	var out bytes.Buffer
 	cfg := &config{Base: bin, Head: bin, Runs: 2, Tails: 3, Adds: 5, Rounds: 2}
-	s.Require().NoError(compare(s.T().Context(), cfg, &out, io.Discard))
+	s.Require().NoError(compare(s.T().Context(), cfg, &out, discardLog()))
 
 	var actual []string
 	for line := range strings.Lines(out.String()) {
@@ -59,7 +64,8 @@ func (s *LoadcmpTestSuite) TestCompareServerFails() {
 	s.Require().NoError(os.WriteFile(bin, []byte("#!/bin/sh\nexit 3\n"), 0o700))
 
 	begin := time.Now()
-	err := compare(s.T().Context(), &config{Base: bin, Head: bin, Runs: 1, Tails: 1, Adds: 1, Rounds: 1}, io.Discard, io.Discard)
+	cfg := &config{Base: bin, Head: bin, Runs: 1, Tails: 1, Adds: 1, Rounds: 1}
+	err := compare(s.T().Context(), cfg, io.Discard, discardLog())
 
 	s.Require().ErrorIs(err, errServerExited)
 	s.ErrorContains(err, "exit status 3")
