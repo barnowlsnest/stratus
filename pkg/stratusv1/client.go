@@ -79,6 +79,25 @@ func WithTLS(caFile string) (grpc.DialOption, error) {
 	return grpc.WithTransportCredentials(creds), nil
 }
 
+// ErrInvalidMaxRecvMsgSize is returned by WithMaxRecvMsgSize for a size of zero
+// or less, which would make every response fail.
+var ErrInvalidMaxRecvMsgSize = errors.New("stratusv1: max receive message size must be greater than zero")
+
+// WithMaxRecvMsgSize sets the largest response in bytes the client accepts on
+// every call, in place of gRPC's 4 MiB default. Set it to at least the
+// server's grpc_max_recv_msg_size + 10 bytes: a read returns a record with its
+// ID in place of its dedup key, up to 10 bytes larger than the Add that wrote
+// it. A smaller limit fails with codes.ResourceExhausted on such a record, and
+// ReadOffset sends it in a message of its own, so a tail cannot get past it.
+// It returns ErrInvalidMaxRecvMsgSize for a size of zero or less.
+func WithMaxRecvMsgSize(size int) (grpc.DialOption, error) {
+	if size <= 0 {
+		return nil, ErrInvalidMaxRecvMsgSize
+	}
+
+	return grpc.WithDefaultCallOptions(grpc.MaxCallRecvMsgSize(size)), nil
+}
+
 func WithToken(token string) grpc.DialOption {
 	return grpc.WithPerRPCCredentials(tokenCredentials{token: token})
 }

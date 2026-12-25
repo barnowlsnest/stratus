@@ -38,6 +38,25 @@ func (f *endingServer) ReadOffset(_ *pb.ReadOffsetRequest, str grpc.ServerStream
 	return f.end
 }
 
+// largeRecordServer answers ReadRange and ReadOffset with one record of size
+// bytes.
+type largeRecordServer struct {
+	pb.UnimplementedStreamServiceServer
+	size int
+}
+
+func (f *largeRecordServer) records() []*pb.OutputRecord {
+	return []*pb.OutputRecord{{Id: 1, RawData: make([]byte, f.size)}}
+}
+
+func (f *largeRecordServer) ReadRange(context.Context, *pb.ReadRangeRequest) (*pb.ReadResponse, error) {
+	return &pb.ReadResponse{Records: f.records()}, nil
+}
+
+func (f *largeRecordServer) ReadOffset(_ *pb.ReadOffsetRequest, str grpc.ServerStreamingServer[pb.ReadResponse]) error {
+	return str.Send(&pb.ReadResponse{Records: f.records()})
+}
+
 type ClientSuite struct {
 	suite.Suite
 }
@@ -46,8 +65,9 @@ func TestClientSuite(t *testing.T) {
 	suite.Run(t, new(ClientSuite))
 }
 
-// serve starts srv over bufconn and returns a client connected to it.
-func (s *ClientSuite) serve(srv pb.StreamServiceServer) *Client {
+// serve starts srv over bufconn and returns a client connected to it, dialed
+// with opts as well.
+func (s *ClientSuite) serve(srv pb.StreamServiceServer, opts ...grpc.DialOption) *Client {
 	s.T().Helper()
 
 	lis := bufconn.Listen(1 << 20)
@@ -60,8 +80,10 @@ func (s *ClientSuite) serve(srv pb.StreamServiceServer) *Client {
 		_ = grpcServer.Serve(lis)
 	}()
 
-	client, err := Dial("passthrough:///bufnet", WithInsecure(),
-		grpc.WithContextDialer(func(ctx context.Context, _ string) (net.Conn, error) { return lis.DialContext(ctx) }))
+	dialOpts := append([]grpc.DialOption{WithInsecure(),
+		grpc.WithContextDialer(func(ctx context.Context, _ string) (net.Conn, error) { return lis.DialContext(ctx) }),
+	}, opts...)
+	client, err := Dial("passthrough:///bufnet", dialOpts...)
 	s.Require().NoError(err)
 
 	s.T().Cleanup(func() {
@@ -141,4 +163,47 @@ func (s *ClientSuite) TestReadOffsetCanceled() {
 
 	s.receive(tail)
 	s.Equal(codes.Canceled, status.Code(tail.Err()))
+}
+
+// A client dialed with WithMaxRecvMsgSize reads a record over gRPC's 4 MiB
+// default through ReadRange and ReadOffset; a default client fails on it with
+// RESOURCE_EXHAUSTED.
+func (s *ClientSuite) TestMaxRecvMsgSize() {
+	raised, err := WithMaxRecvMsgSize(8 << 20)
+	s.Require().NoError(err)
+
+	tests := []struct {
+		name         string
+		opts         []grpc.DialOption
+		expectedRecs int
+		expectedCode codes.Code
+	}{
+		{name: "raised limit", opts: []grpc.DialOption{raised}, expectedRecs: 1, expectedCode: codes.OK},
+		{name: "default limit", expectedCode: codes.ResourceExhausted},
+	}
+
+	for _, tc := range tests {
+		s.Run(tc.name, func() {
+			client := s.serve(&largeRecordServer{size: 5 << 20}, tc.opts...)
+
+			records, err := client.ReadRange(context.Background(), 1, 1, time.Minute)
+			s.Equal(tc.expectedCode, status.Code(err), err)
+			s.Len(records, tc.expectedRecs)
+
+			tail, err := client.ReadOffset(context.Background(), 1, 10, time.Minute)
+			s.Require().NoError(err)
+			s.Len(s.receive(tail), tc.expectedRecs)
+			s.Equal(tc.expectedCode, status.Code(tail.Err()), tail.Err())
+		})
+	}
+}
+
+// WithMaxRecvMsgSize refuses a size of zero or less, which would make every
+// response fail.
+func (s *ClientSuite) TestWithMaxRecvMsgSizeRefusesNonPositive() {
+	for _, size := range []int{0, -1} {
+		opt, err := WithMaxRecvMsgSize(size)
+		s.ErrorIs(err, ErrInvalidMaxRecvMsgSize, size)
+		s.Nil(opt, size)
+	}
 }

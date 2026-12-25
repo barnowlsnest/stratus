@@ -327,6 +327,7 @@ func newGRPCServer(cfg *config.Config, appLogger *logger.Logger) (*grpc.Server, 
 			PermitWithoutStream: true,
 		}),
 		grpc.MaxConcurrentStreams(uint32(cfg.MaxConcurrentStreams)), //nolint:gosec // config-validated positive int
+		grpc.MaxRecvMsgSize(cfg.GRPCMaxRecvMsgSize),
 		grpc.ChainUnaryInterceptor(unary...),
 		grpc.ChainStreamInterceptor(streaming...),
 	)

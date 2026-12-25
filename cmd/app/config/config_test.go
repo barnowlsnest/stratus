@@ -75,11 +75,12 @@ func (s *ConfigSuite) TestApplyDefaults() {
 				GRPCKeepaliveTime:    DefaultGRPCKeepaliveTime,
 				GRPCKeepaliveTimeout: DefaultGRPCKeepaliveTimeout,
 				GRPCKeepaliveMinTime: DefaultGRPCKeepaliveMinTime,
+				GRPCMaxRecvMsgSize:   DefaultGRPCMaxRecvMsgSize,
 			},
 		},
 		{
 			name: "negative",
-			cfg:  Config{WALBatchSize: -1, WALMaxSegmentSize: -1, WALMaxRecordSize: -1, SubscriberBuffer: -1},
+			cfg:  Config{WALBatchSize: -1, WALMaxSegmentSize: -1, WALMaxRecordSize: -1, SubscriberBuffer: -1, GRPCMaxRecvMsgSize: -1},
 			expected: Config{
 				WALBatchSize:         DefaultWALBatchSize,
 				WALMaxSegmentSize:    DefaultWALMaxSegmentSize,
@@ -89,6 +90,7 @@ func (s *ConfigSuite) TestApplyDefaults() {
 				GRPCKeepaliveTime:    DefaultGRPCKeepaliveTime,
 				GRPCKeepaliveTimeout: DefaultGRPCKeepaliveTimeout,
 				GRPCKeepaliveMinTime: DefaultGRPCKeepaliveMinTime,
+				GRPCMaxRecvMsgSize:   DefaultGRPCMaxRecvMsgSize,
 			},
 		},
 		{
@@ -97,11 +99,13 @@ func (s *ConfigSuite) TestApplyDefaults() {
 				WALBatchSize: 4, WALMaxSegmentSize: 1 << 20, WALMaxRecordSize: 1 << 10, SubscriberBuffer: 64,
 				MaxConcurrentStreams: 512,
 				GRPCKeepaliveTime:    30 * time.Second, GRPCKeepaliveTimeout: 5 * time.Second, GRPCKeepaliveMinTime: time.Second,
+				GRPCMaxRecvMsgSize: 8 << 20,
 			},
 			expected: Config{
 				WALBatchSize: 4, WALMaxSegmentSize: 1 << 20, WALMaxRecordSize: 1 << 10, SubscriberBuffer: 64,
 				MaxConcurrentStreams: 512,
 				GRPCKeepaliveTime:    30 * time.Second, GRPCKeepaliveTimeout: 5 * time.Second, GRPCKeepaliveMinTime: time.Second,
+				GRPCMaxRecvMsgSize: 8 << 20,
 			},
 		},
 		{
@@ -116,6 +120,7 @@ func (s *ConfigSuite) TestApplyDefaults() {
 				GRPCKeepaliveTime:    DefaultGRPCKeepaliveTime,
 				GRPCKeepaliveTimeout: DefaultGRPCKeepaliveTimeout,
 				GRPCKeepaliveMinTime: DefaultGRPCKeepaliveMinTime,
+				GRPCMaxRecvMsgSize:   DefaultGRPCMaxRecvMsgSize,
 			},
 		},
 		{
@@ -130,6 +135,7 @@ func (s *ConfigSuite) TestApplyDefaults() {
 				GRPCKeepaliveTime:    DefaultGRPCKeepaliveTime,
 				GRPCKeepaliveTimeout: DefaultGRPCKeepaliveTimeout,
 				GRPCKeepaliveMinTime: DefaultGRPCKeepaliveMinTime,
+				GRPCMaxRecvMsgSize:   DefaultGRPCMaxRecvMsgSize,
 				PprofAddr:            "127.0.0.1:6060",
 				PprofBlockRate:       10_000,
 				PprofMutexFrac:       100,
