@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/barnowlsnest/go-datalib/v5/pkg/lru"
+	"github.com/barnowlsnest/go-datalib/v5/pkg/ring"
 	"github.com/barnowlsnest/go-wallib/pkg/wal"
 	"github.com/stretchr/testify/suite"
 
@@ -51,7 +51,7 @@ func (s *LifecycleSuite) newFixture(preload, buffer int) *fixture {
 		s.Require().NoError(err)
 	}
 
-	str, err := New(WithStorage(st), WithCache(lru.New[storage.Record](16)), WithSubscriberBuffer(buffer))
+	str, err := New(WithStorage(st), WithCache(ring.New[storage.Record](16)), WithSubscriberBuffer(buffer))
 	s.Require().NoError(err)
 
 	return &fixture{stream: str, wal: w, storage: st}
@@ -494,4 +494,19 @@ func (s *LifecycleSuite) TestEndReason() {
 			s.ErrorIs(actual, tc.expected)
 		})
 	}
+}
+
+// A cache reload reads old records while new ones arrive, so it must not
+// replace a newer record: a tail would then read that one from the WAL. The
+// cache of 16 holds IDs 25..40, and IDs 1..30 map to every one of its slots.
+func (s *LifecycleSuite) TestReloadKeepsNewerRecords() {
+	f := s.newFixture(40, 1)
+	s.startAsync(context.Background(), f.stream)
+	s.Require().NoError(f.stream.WaitForStart(context.Background(), lifeTimeout))
+
+	s.Require().NoError(f.stream.fetchAndCacheRecords(context.Background(), 1, 30))
+
+	actual, err := f.stream.cache.GetRange(25, 40, nil)
+	s.Require().NoError(err)
+	s.Len(actual, 16)
 }

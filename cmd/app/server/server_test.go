@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/barnowlsnest/go-datalib/v5/pkg/lru"
+	"github.com/barnowlsnest/go-datalib/v5/pkg/ring"
 	"github.com/barnowlsnest/go-wallib/pkg/wal"
 	"github.com/stretchr/testify/suite"
 	"google.golang.org/grpc"
@@ -121,7 +121,7 @@ func (s *ServerSuite) startServing(
 
 	str, err := stream.New(
 		stream.WithStorage(st),
-		stream.WithCache(lru.New[storage.Record](1024)),
+		stream.WithCache(ring.New[storage.Record](1024)),
 		stream.WithSubscriberBuffer(16),
 	)
 	s.Require().NoError(err)

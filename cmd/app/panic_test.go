@@ -5,7 +5,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/barnowlsnest/go-datalib/v5/pkg/lru"
+	"github.com/barnowlsnest/go-datalib/v5/pkg/ring"
 	"github.com/barnowlsnest/go-wallib/pkg/wal"
 
 	"github.com/barnowlsnest/stratus/internal/dedup"
@@ -36,7 +36,7 @@ func (s *StopSuite) TestRunStreamOnWriterPanic() {
 	st, err := storage.New(context.Background(), storage.WithWAL(w), storage.WithDir(dir),
 		storage.WithDeduplicator(dedup.New(time.Minute)), storage.WithClock(clock))
 	s.Require().NoError(err)
-	str, err := stream.New(stream.WithStorage(st), stream.WithCache(lru.New[storage.Record](16)), stream.WithSubscriberBuffer(4))
+	str, err := stream.New(stream.WithStorage(st), stream.WithCache(ring.New[storage.Record](16)), stream.WithSubscriberBuffer(4))
 	s.Require().NoError(err)
 
 	sysCtx, sysCancel := context.WithCancelCause(context.Background())

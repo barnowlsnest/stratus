@@ -83,7 +83,7 @@
 
   <rect class="box" x="310" y="186" width="480" height="52" rx="6"/>
   <text class="title" x="326" y="208">internal/stream</text>
-  <text class="body" x="326" y="227">LRU cache · lazy WAL load on miss · live-tail fan-out</text>
+  <text class="body" x="326" y="227">ring cache · lazy WAL load on miss · live-tail fan-out</text>
 
   <rect class="box" x="310" y="252" width="310" height="52" rx="6"/>
   <text class="title" x="326" y="274">internal/storage</text>

@@ -10,8 +10,8 @@ github.com/aymanbagabas/go-udiff v0.4.1 h1:OEIrQ8maEeDBXQDoGCbbTTXYJMYRCRO1fnodZ
 github.com/aymanbagabas/go-udiff v0.4.1/go.mod h1:0L9PGwj20lrtmEMeyw4WKJ/TMyDtvAoK9bf2u/mNo3w=
 github.com/barnowlsnest/go-configlib/v2 v2.2.0 h1:d1tjkSirhFTFJEInCMRDVgW92OXvZEnn08aCJcMW1e0=
 github.com/barnowlsnest/go-configlib/v2 v2.2.0/go.mod h1:qJY36hNHHZv6Z4u5x4e54Su09xTf9woWYPqfk/fCFVw=
-github.com/barnowlsnest/go-datalib/v5 v5.6.0 h1:62qACwRUX8C0Hnrb/XSec1NzfZ6Vhl9F/3kcyBZLaRs=
-github.com/barnowlsnest/go-datalib/v5 v5.6.0/go.mod h1:9NyiGvELT8aqg0oNMpagGw65SrrZQPhkESdvcyaQZdo=
+github.com/barnowlsnest/go-datalib/v5 v5.7.0 h1:gY+NVchX1TnLGFo1Fc/9zSp6YloiGzMUSUsQy7T6p8s=
+github.com/barnowlsnest/go-datalib/v5 v5.7.0/go.mod h1:9NyiGvELT8aqg0oNMpagGw65SrrZQPhkESdvcyaQZdo=
 github.com/barnowlsnest/go-logslib/v2 v2.4.0 h1:QV6w/FEOsBM3ebtSsOfaM9Gd5yWwjh7g5+jXVhUiDI4=
 github.com/barnowlsnest/go-logslib/v2 v2.4.0/go.mod h1:vVIV3C1DK34moPOKmsVSAUsXd1lNC8JYmlrd350rawQ=
 github.com/barnowlsnest/go-wallib v1.9.0 h1:TgyDoUuuVeWAEXlWmxsnSyxNpjZKe5hYcftLEhoAozA=
