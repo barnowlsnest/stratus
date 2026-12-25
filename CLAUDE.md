@@ -167,6 +167,8 @@ records, wherever they are read from.
 - Tests use `testify/suite` with table-driven cases and `actual`/`expected` naming.
 - Durations cross the API as `google.protobuf.Duration` (`durationpb`) and `time.Duration` in the
   client DTOs — never a bare nanosecond integer.
+- Every binary in `cmd/` takes its settings from a tagged struct resolved by `go-configlib` (flag, then
+  uppercased env var, then default). Only the flags of `stratuscli`'s subcommands are defined by hand.
 - Dependencies are constructor options (`storage.WithWAL`, `stream.WithCache`, …), validated in `New`.
 - `golangci-lint` runs with `--fix` and enables `funlen`, `gocyclo`, `dupl`, `lll`, `gosec` among
   others — keep functions under 100 lines and lines under 150 chars.

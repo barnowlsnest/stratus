@@ -10,7 +10,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/spf13/pflag"
 	"github.com/stretchr/testify/suite"
 )
 
@@ -22,8 +21,8 @@ func TestLoadcmpSuite(t *testing.T) {
 	suite.Run(t, new(LoadcmpTestSuite))
 }
 
-// TestRun runs both scenarios against a real server, built from this tree.
-func (s *LoadcmpTestSuite) TestRun() {
+// TestCompare runs both scenarios against a real server, built from this tree.
+func (s *LoadcmpTestSuite) TestCompare() {
 	tmp := s.T().TempDir()
 	s.T().Setenv("TMPDIR", tmp)
 	s.T().Setenv("AUTH_TOKEN", "must not reach the server")
@@ -32,8 +31,8 @@ func (s *LoadcmpTestSuite) TestRun() {
 	s.Require().NoError(err, string(output))
 
 	var out bytes.Buffer
-	args := []string{"--base", bin, "--head", bin, "--runs", "2", "--tails", "3", "--adds", "5", "--rounds", "2"}
-	s.Require().NoError(run(s.T().Context(), args, &out, io.Discard))
+	cfg := &config{Base: bin, Head: bin, Runs: 2, Tails: 3, Adds: 5, Rounds: 2}
+	s.Require().NoError(compare(s.T().Context(), cfg, &out, io.Discard))
 
 	var actual []string
 	for line := range strings.Lines(out.String()) {
@@ -53,14 +52,14 @@ func (s *LoadcmpTestSuite) TestRun() {
 	s.Empty(left, "a run left its WAL behind")
 }
 
-func (s *LoadcmpTestSuite) TestRunServerFails() {
+func (s *LoadcmpTestSuite) TestCompareServerFails() {
 	tmp := s.T().TempDir()
 	s.T().Setenv("TMPDIR", tmp)
 	bin := filepath.Join(s.T().TempDir(), "broken")
 	s.Require().NoError(os.WriteFile(bin, []byte("#!/bin/sh\nexit 3\n"), 0o700))
 
 	begin := time.Now()
-	err := run(s.T().Context(), []string{"--base", bin, "--head", bin}, io.Discard, io.Discard)
+	err := compare(s.T().Context(), &config{Base: bin, Head: bin, Runs: 1, Tails: 1, Adds: 1, Rounds: 1}, io.Discard, io.Discard)
 
 	s.Require().ErrorIs(err, errServerExited)
 	s.ErrorContains(err, "exit status 3")
@@ -68,26 +67,4 @@ func (s *LoadcmpTestSuite) TestRunServerFails() {
 	left, err := os.ReadDir(tmp)
 	s.Require().NoError(err)
 	s.Empty(left)
-}
-
-func (s *LoadcmpTestSuite) TestParseFlags() {
-	testCases := []struct {
-		name     string
-		args     []string
-		expected error
-	}{
-		{name: "valid", args: []string{"--base", "a", "--head", "b"}},
-		{name: "help", args: []string{"--help"}, expected: pflag.ErrHelp},
-		{name: "no head", args: []string{"--base", "a"}, expected: errInvalidFlags},
-		{name: "no base", args: []string{"--head", "b"}, expected: errInvalidFlags},
-		{name: "zero tails", args: []string{"--base", "a", "--head", "b", "--tails", "0"}, expected: errInvalidFlags},
-		{name: "negative runs", args: []string{"--base", "a", "--head", "b", "--runs", "-1"}, expected: errInvalidFlags},
-	}
-
-	for _, tc := range testCases {
-		s.Run(tc.name, func() {
-			_, actual := parseFlags(tc.args, io.Discard)
-			s.ErrorIs(actual, tc.expected)
-		})
-	}
 }

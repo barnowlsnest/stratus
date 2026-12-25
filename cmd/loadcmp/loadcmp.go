@@ -20,18 +20,7 @@ import (
 // runTimeout bounds one run: starting a server, the load and stopping it.
 const runTimeout = 3 * time.Minute
 
-var errInvalidFlags = errors.New("invalid flags")
-
 type (
-	config struct {
-		base   string
-		head   string
-		runs   int
-		tails  int
-		adds   int
-		rounds int
-	}
-
 	build struct {
 		name string
 		path string
@@ -44,59 +33,35 @@ type (
 )
 
 func main() {
-	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
-	err := run(ctx, os.Args[1:], os.Stdout, os.Stderr)
-	stop()
-	if err != nil && !errors.Is(err, pflag.ErrHelp) {
+	if err := run(); err != nil {
 		log.Fatal(err)
 	}
 }
 
-func run(ctx context.Context, args []string, out, progress io.Writer) error {
-	cfg, err := parseFlags(args, progress)
+func run() error {
+	cfg, err := loadConfig(pflag.CommandLine)
 	if err != nil {
 		return err
 	}
 
-	return compare(ctx, cfg, out, progress)
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+
+	return compare(ctx, cfg, os.Stdout, os.Stderr)
 }
 
-func parseFlags(args []string, usage io.Writer) (*config, error) {
-	cfg := &config{}
-	flags := pflag.NewFlagSet("loadcmp", pflag.ContinueOnError)
-	flags.SetOutput(usage)
-	flags.StringVar(&cfg.base, "base", "", "server binary to compare against (required)")
-	flags.StringVar(&cfg.head, "head", "", "server binary with the change (required)")
-	flags.IntVar(&cfg.runs, "runs", 6, "runs per server and scenario; benchstat needs at least 4 to call a difference significant")
-	flags.IntVar(&cfg.tails, "tails", 512, "ReadOffset tails open at the same time")
-	flags.IntVar(&cfg.adds, "adds", 1000, "batches written in the live scenario, one every 10ms")
-	flags.IntVar(&cfg.rounds, "rounds", 30, "reads per tail in the catch-up scenario")
-	if err := flags.Parse(args); err != nil {
-		return nil, err
-	}
-
-	if cfg.base == "" || cfg.head == "" {
-		return nil, fmt.Errorf("%w: --base and --head are required", errInvalidFlags)
-	}
-	if min(cfg.runs, cfg.tails, cfg.adds, cfg.rounds) < 1 {
-		return nil, fmt.Errorf("%w: --runs, --tails, --adds and --rounds must be at least 1", errInvalidFlags)
-	}
-
-	return cfg, nil
-}
-
-// compare runs every scenario against both builds, cfg.runs times each.
+// compare runs every scenario against both builds, cfg.Runs times each.
 func compare(ctx context.Context, cfg *config, out, progress io.Writer) error {
-	builds := []build{{name: "base", path: cfg.base}, {name: "head", path: cfg.head}}
+	builds := []build{{name: "base", path: cfg.Base}, {name: "head", path: cfg.Head}}
 	scenarios := []scenario{{name: "Live", run: live}, {name: "CatchUp", run: catchUp}}
 
-	for i := range cfg.runs {
+	for i := range cfg.Runs {
 		for _, sc := range scenarios {
 			for j := range builds {
 				// Alternate which build goes first, so that drift on the machine
 				// affects both the same way.
 				b := builds[(i+j)%len(builds)]
-				_, _ = fmt.Fprintf(progress, "run %d/%d: %s, %s\n", i+1, cfg.runs, sc.name, b.name)
+				_, _ = fmt.Fprintf(progress, "run %d/%d: %s, %s\n", i+1, cfg.Runs, sc.name, b.name)
 
 				res, used, err := runOnce(ctx, sc, b, cfg)
 				if err != nil {

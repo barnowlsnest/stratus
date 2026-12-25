@@ -60,7 +60,7 @@ func (s *ScenarioTestSuite) TestCheckRecords() {
 
 	for _, tc := range testCases {
 		s.Run(tc.name, func() {
-			actual := checkRecords(&fakeStream{messages: tc.messages, end: tc.end}, 5, 4, func([]*pb.OutputRecord) {})
+			actual := checkRecords(&fakeStream{messages: tc.messages, end: tc.end}, span{first: 5, count: 4}, func([]*pb.OutputRecord) {})
 			s.ErrorIs(actual, tc.expected)
 		})
 	}

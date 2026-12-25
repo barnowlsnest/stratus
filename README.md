@@ -195,6 +195,10 @@ number of messages the tails received. `Live` also has the time from just before
 receiving its records (`p50-us`, `p99-us`), which includes the fsync. A missing or out-of-order
 record fails the run.
 
+`loadcmp` takes its settings like the server, from flags or uppercased environment variables: `runs`
+(default 6), `tails` (512), `adds` (1000 batches in `Live`) and `rounds` (30 reads per tail in
+`CatchUp`).
+
 Every run starts a new server with an empty temporary WAL, and the two builds take turns going first.
 Server settings in the environment, such as `CACHE_SIZE`, apply to both builds, except the address,
 WAL directory, log level, auth, TLS and pprof, which the tool sets itself. The clients run on the

@@ -39,6 +39,12 @@ type (
 		msgs uint64
 	}
 
+	// span is count records with consecutive IDs from first.
+	span struct {
+		first uint64
+		count uint64
+	}
+
 	recordStream interface {
 		Recv() (*pb.ReadResponse, error)
 	}
@@ -52,12 +58,12 @@ func live(ctx context.Context, s *server, cfg *config) (result, error) {
 	}
 
 	var begin time.Time
-	latencies := make([][]time.Duration, cfg.tails)
-	count := uint64(cfg.adds) * liveBatch //nolint:gosec // validated positive
+	latencies := make([][]time.Duration, cfg.Tails)
+	written := span{first: last + 1, count: uint64(cfg.Adds) * liveBatch} //nolint:gosec // validated positive
 	g, ctx := errgroup.WithContext(ctx)
-	for i := range cfg.tails {
+	for i := range cfg.Tails {
 		g.Go(func() error {
-			return readTail(ctx, s.client(i), last+1, count, func(records []*pb.OutputRecord) {
+			return readTail(ctx, s.client(i), written, func(records []*pb.OutputRecord) {
 				latencies[i] = append(latencies[i], time.Since(sentAt(records[len(records)-1])))
 			})
 		})
@@ -66,7 +72,7 @@ func live(ctx context.Context, s *server, cfg *config) (result, error) {
 		time.Sleep(liveSettle)
 		begin = time.Now()
 
-		return writeLive(ctx, s, cfg.adds)
+		return writeLive(ctx, s, cfg.Adds)
 	})
 	if err := g.Wait(); err != nil {
 		return result{}, err
@@ -105,13 +111,14 @@ func catchUp(ctx context.Context, s *server, cfg *config) (result, error) {
 		return result{}, err
 	}
 
+	newest := span{first: last - catchUpRecords + 1, count: catchUpRecords}
 	var msgs atomic.Uint64
 	begin := time.Now()
 	g, ctx := errgroup.WithContext(ctx)
-	for i := range cfg.tails {
+	for i := range cfg.Tails {
 		g.Go(func() error {
-			for range cfg.rounds {
-				err := readTail(ctx, s.client(i), last-catchUpRecords+1, catchUpRecords, func([]*pb.OutputRecord) { msgs.Add(1) })
+			for range cfg.Rounds {
+				err := readTail(ctx, s.client(i), newest, func([]*pb.OutputRecord) { msgs.Add(1) })
 				if err != nil {
 					return err
 				}
@@ -127,27 +134,29 @@ func catchUp(ctx context.Context, s *server, cfg *config) (result, error) {
 	return result{wall: time.Since(begin), msgs: msgs.Load()}, nil
 }
 
-// readTail reads count records from first through one ReadOffset.
+// readTail reads the records of want through one ReadOffset.
 func readTail(
-	ctx context.Context, client pb.StreamServiceClient, first, count uint64, onMessage func([]*pb.OutputRecord),
+	ctx context.Context,
+	client pb.StreamServiceClient,
+	want span,
+	onMessage func([]*pb.OutputRecord),
 ) error {
 	stream, err := client.ReadOffset(ctx, &pb.ReadOffsetRequest{
-		StartId:    first,
-		MaxRecords: count + 1, // the server sends at most max_records - 1
+		StartId:    want.first,
+		MaxRecords: want.count + 1, // the server sends at most max_records - 1
 		Timeout:    durationpb.New(runTimeout),
 	})
 	if err != nil {
 		return fmt.Errorf("read offset: %w", err)
 	}
 
-	return checkRecords(stream, first, count, onMessage)
+	return checkRecords(stream, want, onMessage)
 }
 
 // checkRecords reads stream to its end and calls onMessage for each message. It
-// fails unless the stream holds exactly count records with consecutive IDs from
-// first.
-func checkRecords(stream recordStream, first, count uint64, onMessage func([]*pb.OutputRecord)) error {
-	next := first
+// fails unless the stream holds exactly the records of want.
+func checkRecords(stream recordStream, want span, onMessage func([]*pb.OutputRecord)) error {
+	next := want.first
 	for {
 		msg, err := stream.Recv()
 		if errors.Is(err, io.EOF) {
@@ -169,8 +178,8 @@ func checkRecords(stream recordStream, first, count uint64, onMessage func([]*pb
 		}
 		onMessage(records)
 	}
-	if got := next - first; got != count {
-		return fmt.Errorf("%w: got %d from ID %d, expected %d", errWrongRecords, got, first, count)
+	if got := next - want.first; got != want.count {
+		return fmt.Errorf("%w: got %d from ID %d, expected %d", errWrongRecords, got, want.first, want.count)
 	}
 
 	return nil
