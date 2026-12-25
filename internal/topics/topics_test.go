@@ -350,6 +350,38 @@ func (s *TopicsSuite) TestFailedCreate() {
 	s.NoError(err)
 }
 
+// removeDir also syncs the parent, and reports a sync that fails: a write-only
+// parent allows the removal but cannot be opened to sync it.
+func (s *TopicsSuite) TestRemoveDirSyncsParent() {
+	if os.Geteuid() == 0 {
+		s.T().Skip("root ignores directory permissions")
+	}
+
+	tests := []struct {
+		name     string
+		mode     os.FileMode
+		expected error
+	}{
+		{name: "synced", mode: 0o700},
+		{name: "sync fails", mode: 0o300, expected: os.ErrPermission},
+	}
+
+	for _, tc := range tests {
+		s.Run(tc.name, func() {
+			parent := s.T().TempDir()
+			dir := filepath.Join(parent, "topic")
+			s.Require().NoError(os.Mkdir(dir, 0o700))
+
+			s.Require().NoError(os.Chmod(parent, tc.mode))
+			actual := removeDir(dir)
+			s.Require().NoError(os.Chmod(parent, 0o700))
+
+			s.ErrorIs(actual, tc.expected)
+			s.NoDirExists(dir)
+		})
+	}
+}
+
 // A directory that appeared while the server ran is not this Add's to remove.
 func (s *TopicsSuite) TestCreateKeepsForeignDirectory() {
 	dir := s.T().TempDir()

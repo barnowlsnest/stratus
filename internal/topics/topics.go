@@ -295,7 +295,7 @@ func (t *Topics) make(ctx context.Context, name string) (topic *Topic, err error
 			return
 		}
 
-		if errRemove := os.RemoveAll(dir); errRemove != nil {
+		if errRemove := removeDir(dir); errRemove != nil {
 			sharedlog.Error(fmt.Errorf("topics: remove the directory of a failed creation: %w", errRemove))
 		}
 	}()
@@ -395,6 +395,16 @@ func nameOfDir(dir string) (name string, ok bool) {
 	}
 
 	return string(decoded), true
+}
+
+// removeDir removes dir and syncs its parent. Without the sync a power loss
+// could bring the directory back, and the next start would open it as a topic.
+func removeDir(dir string) error {
+	if err := os.RemoveAll(dir); err != nil {
+		return err
+	}
+
+	return syncDir(filepath.Dir(dir))
 }
 
 func syncDir(dir string) error {
