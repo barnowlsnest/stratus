@@ -32,6 +32,9 @@ const (
 	connWindowSize   = 8 << 20
 
 	connectRetry = 20 * time.Millisecond
+	// connectTimeout is gRPC's default. grpc.ConnectParams drops it when unset,
+	// and an attempt then gets only connectRetry, too short under load.
+	connectTimeout = 20 * time.Second
 
 	payloadSize  = 100
 	preloadAdds  = 10
@@ -123,7 +126,10 @@ func freePort(ctx context.Context) (int, error) {
 func (s *server) prepare(ctx context.Context, addr string) error {
 	// The first attempt usually comes before the server listens, and gRPC's
 	// default waits a second before the next one.
-	retry := grpc.ConnectParams{Backoff: backoff.Config{BaseDelay: connectRetry, Multiplier: 1, MaxDelay: connectRetry}}
+	retry := grpc.ConnectParams{
+		Backoff:           backoff.Config{BaseDelay: connectRetry, Multiplier: 1, MaxDelay: connectRetry},
+		MinConnectTimeout: connectTimeout,
+	}
 	for range connections {
 		conn, err := grpc.NewClient(addr,
 			grpc.WithConnectParams(retry),
