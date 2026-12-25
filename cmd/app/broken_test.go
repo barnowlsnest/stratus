@@ -5,7 +5,7 @@ import (
 	"os"
 	"time"
 
-	"github.com/barnowlsnest/go-datalib/v5/pkg/lru"
+	"github.com/barnowlsnest/go-datalib/v5/pkg/ring"
 	"github.com/barnowlsnest/go-wallib/pkg/wal"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -40,7 +40,7 @@ func (s *StopSuite) TestRunStreamOnBrokenWAL() {
 	st, err := storage.New(context.Background(), storage.WithWAL(w), storage.WithDir(dir),
 		storage.WithDeduplicator(dedup.New(time.Minute)))
 	s.Require().NoError(err)
-	str, err := stream.New(stream.WithStorage(st), stream.WithCache(lru.New[storage.Record](16)), stream.WithSubscriberBuffer(4))
+	str, err := stream.New(stream.WithStorage(st), stream.WithCache(ring.New[storage.Record](16)), stream.WithSubscriberBuffer(4))
 	s.Require().NoError(err)
 	_, _, client := s.serve(str)
 

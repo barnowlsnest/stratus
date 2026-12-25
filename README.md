@@ -9,7 +9,8 @@
 
 Records are appended with a client-supplied dedup key, assigned a monotonic ID (the WAL LSN),
 and read back by ID — either as a bounded range or as a live tail that blocks until new records
-arrive. A LRU cache in front of the WAL serves recent reads without touching the filesystem.
+arrive. A cache of the newest records in front of the WAL serves recent reads without touching the
+filesystem.
 
 <img src="assets/architecture.svg" alt="Stratus architecture: clients call the stratus process over gRPC; inside it, cmd/app/server with its recovery and auth interceptors, internal/stream, internal/storage with internal/dedup, and go-wallib writing segments to WAL_DIR; internal/recovery, used by the server, stream and storage, turns a recovered panic into an error and its stack" width="720">
 
@@ -73,14 +74,17 @@ it anywhere else.
 ## How it works
 
 `Add` writes straight through to the WAL. A follower on the WAL then puts each new record into the
-LRU cache and wakes any `ReadOffset` tails waiting for more; `Add` returns once its records are in
+cache and wakes any `ReadOffset` tails waiting for more; `Add` returns once its records are in
 the cache. It caches every record already waiting (up to `subscriber_buffer`) before it wakes the
 tails, so each tail sends them as one message instead of one message per record. Reads never go past the last record the cache has received, so a fresh record is always
-served from the cache. At the first evicted record, the rest of the range is read from the WAL in one
-pass. Those records are not cached, so a reader far behind cannot push the newest records, which the
-tails read, out of the cache.
+served from the cache. At the first record not in the cache, the rest of the range is read from the WAL in one
+pass, without caching it.
 
-<img src="assets/internals.svg" alt="Record flow: Add goes through dedup to the WAL and returns once a follower has fed its records into the LRU; the follower fires notify(), which wakes ReadOffset tails; ReadRange is served from the LRU, and from the first miss the rest of the range is read from the WAL in one pass; ReconcileCache clears the LRU and reloads the newest cache_size records from the WAL" width="720">
+The cache is a ring: it holds the newest `cache_size` records, and each new one replaces the oldest.
+Reads never change what it holds and share its lock, so a reader far behind can neither push out the
+records the tails read nor make the tails wait.
+
+<img src="assets/internals.svg" alt="Record flow: Add goes through dedup to the WAL and returns once a follower has fed its records into the cache; the follower fires notify(), which wakes ReadOffset tails; ReadRange is served from the cache, and from the first miss the rest of the range is read from the WAL in one pass; ReconcileCache clears the cache and reloads the newest cache_size records from the WAL" width="720">
 
 ## Performance
 
@@ -95,8 +99,8 @@ RAM is mostly made of four parts:
 - **Dedup keys:** every record's key is kept for `dedup_window` (default 1 min), so the key set
   grows with the write rate.
 - **Follower queue:** up to `subscriber_buffer` (default 1024) waiting records, each with a copy of
-  its payload. The newest `subscriber_buffer` records also stay referenced for tails, which only
-  costs extra memory when `cache_size` is smaller.
+  its payload. Keep it at or below `cache_size`: a larger batch of waiting records replaces its own
+  first records before the tails read them, so the tails read those from the WAL.
 - **Lagging tails:** each tail that is behind its reader holds one encoded message in gRPC's send
   buffers: 32 KB at the default `max_read_bytes`, 1 MB above it (see
   [Tail message size](#tail-message-size)).
@@ -135,7 +139,7 @@ memory you give the server.
   so a client doing single-record `Add` calls is bound by fsync latency. Batch records.
 - **`Add` returns once its records are in the cache**, so they are readable as soon as it returns.
 - **Reads outside the cache go to the WAL.** A WAL reader starts near the requested ID through the
-  WAL's in-memory segment index, so a read that misses the LRU reads from disk instead of memory
+  WAL's in-memory segment index, so a read that misses the cache reads from disk instead of memory
   but does not scan the whole segment. Size `cache_size` to cover how far behind readers and tails
   can fall.
 - **Startup reads the newest `cache_size` records** of the WAL to warm the cache; with a
@@ -167,11 +171,7 @@ Server side:
 - **To go beyond one server**, run one stratus server per stream or partition and route keys to them
   on the client side. There are no built-in replicas.
 
-Known limits in the code that would raise these ceilings:
-
-- an index inside each WAL segment, for reads outside the cache;
-- less locking in the LRU, which takes one exclusive lock per read of records older than the newest
-  `subscriber_buffer`.
+An index inside each WAL segment, for reads outside the cache, would raise these ceilings.
 
 ### Comparing two builds
 
@@ -258,7 +258,7 @@ empty request, is `INVALID_ARGUMENT`.
 The range is clamped to the stream's window: a range that overlaps the window is trimmed to it,
 while a range entirely outside it is `OUT_OF_RANGE`. A range that still holds more than
 `max_range_records` (default 128) records once trimmed is `INVALID_ARGUMENT`, refused before any
-record is read rather than cut short. Records are served from the LRU cache, and from the first
+record is read rather than cut short. Records are served from the cache, and from the first
 miss the rest of the range is read from the WAL in one pass without caching it.
 
 `timeout` bounds the read on the server side; when unset or non-positive, the read is bounded
@@ -293,13 +293,13 @@ than segment-granular: `deleted_records` is the range that is really gone.
 ### ReconcileCache
 
 Clears the cache and reloads it from the WAL over the stream's current range, then returns that
-range. Useful after a `Delete` or when the cache has been churned by cold reads. The reload
+range. The reload
 reads only the newest `cache_size` records of the range (the whole range when `cache_size` is 0),
 in one pass. The startup preload works the same way.
 
 ### GetStreamInfo
 
-Returns the stream `range`, `cached_records` (entries currently in the LRU), `fs_records`
+Returns the stream `range`, `cached_records` (records currently in the cache), `fs_records`
 (records in the WAL) and `max_range_records` (the most records one `ReadRange` returns).
 
 ### Status codes
@@ -405,8 +405,8 @@ Settings come from flags or environment variables of the same name (uppercased).
 | `log_level`               | `info`      | log level                                                                                                                    |
 | `dedup_window`            | `1m`        | how long a dedup key is remembered, including across a restart                                                               |
 | `shutdown_timeout`        | `30s`       | on SIGINT/SIGTERM, how long open RPCs may run before the server forces a stop; tails end at once with `UNAVAILABLE`          |
-| `cache_size`              | `4096`      | LRU capacity in records                                                                                                      |
-| `subscriber_buffer`       | `1024`      | records the WAL follower can queue for the cache, and the newest records tails read without the LRU lock                     |
+| `cache_size`              | `4096`      | how many of the newest records are kept in memory                                                                            |
+| `subscriber_buffer`       | `1024`      | records the WAL follower can queue for the cache; keep it at or below `cache_size`                                           |
 | `wal_batch_size`          | `16`        | WAL records per fsync batch                                                                                                  |
 | `wal_max_segment_size`    | `64MB`      | segment size before rotation                                                                                                 |
 | `wal_max_record_size`     | `8MB`       | largest single record the WAL accepts, `INVALID_ARGUMENT` above it; `grpc_max_recv_msg_size` applies first, so at its default `Add` rejects a 4 MiB record with `RESOURCE_EXHAUSTED` |
@@ -531,7 +531,7 @@ stratuscli --tui
 | `cmd/app/`           | the server: config, gRPC handlers, wiring                        |
 | `cmd/loadcmp/`       | load test that compares two server builds (`task load-compare`)  |
 | `cmd/cli/`           | `stratuscli` — one command per RPC, plus the TUI                 |
-| `internal/stream/`   | the LRU cache over the WAL, and the live-tail fan-out            |
+| `internal/stream/`   | the cache of newest records over the WAL, and the live-tail fan-out |
 | `internal/storage/`  | WAL access, range validation, dedup on write                     |
 | `internal/recovery/` | turns a recovered panic into an error, and returns its stack     |
 | `pkg/stratusv1/`     | the public Go client and its DTOs                                |

@@ -90,7 +90,7 @@ stratuscli info
 {"level":"INFO","message":"stream info","start":1,"end":5,"in_memory":5,"on_disk":5}
 ```
 
-`in_memory` is the LRU population, `on_disk` the WAL record count.
+`in_memory` is the number of cached records, `on_disk` the WAL record count.
 
 ### get
 
@@ -230,7 +230,7 @@ the current rate. The tail resubscribes on its own and rewinds when a `delete` t
 stream under it.
 
 **Info panel** — refreshes every second, and immediately after any command: stream range, records
-held, LRU and WAL counts, the cache-vs-disk split, throughput and the last sync time. The header
+held, cache and WAL counts, the cache-vs-disk split, throughput and the last sync time. The header
 shows link state; a lost connection is reported in the viewer and the indicator turns red.
 
 **Commands** — `APPEND` and `DELETE` open a small form in the panel; `RECONCILE` runs straight

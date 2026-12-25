@@ -38,12 +38,12 @@ A single gRPC service (`stratus.v1.StreamService`) over an append-only WAL, laye
 
 ```
 cmd/app/server   gRPC handlers: proto <-> internal types, timeout clamping, error -> status code
-internal/stream  LRU cache + WAL orchestration, live-tail fan-out (the `Stream` the server sees)
+internal/stream  ring cache + WAL orchestration, live-tail fan-out (the `Stream` the server sees)
 internal/storage WAL wrapper: range validation/clamping, dedup on write, follower subscriptions
 internal/dedup   time-windowed dedup-key set
 ```
 
-`cmd/app/stratus.go` wires them bottom-up (wal → storage+dedup → stream+lru → grpc server) and runs
+`cmd/app/stratus.go` wires them bottom-up (wal → storage+dedup → stream+ring → grpc server) and runs
 three errgroup goroutines: signal handling, `stream.Start`, and `grpc.Serve`. On a signal, `stopServing`
 calls `Server.Shutdown`, which ends every `ReadOffset` tail with `UNAVAILABLE` (`server.ErrShuttingDown`),
 then `GracefulStop` for unary RPCs, forced to `Stop` after `shutdown_timeout` (default 30s), which still waits for handlers to return
@@ -55,7 +55,7 @@ signal goroutine shuts it down before `GracefulStop`. `pprof_block_rate`/`pprof_
 (default 0) are passed straight to `runtime.SetBlockProfileRate`/`SetMutexProfileFraction`.
 `stream.Start` preloads the newest `cache_size` records of the WAL range (`stream.WithCacheSize`; `ReconcileCache` does the
 same), then blocks forever consuming a `storage.Subscribe` follower channel
-(buffered by `subscriber_buffer`, default 1024). It puts every record already waiting into the LRU
+(buffered by `subscriber_buffer`, default 1024). It puts every record already waiting into the cache
 and then fires one `notify()`, so each `ReadOffset` tail wakes to a batch and sends it as one
 message; a `notify()` per record made gRPC socket writes and the notify lock the bottleneck with
 many tails. If the follower ends with an error (a record that cannot be decoded, a follower failure, or a panic), the
@@ -91,11 +91,15 @@ write-only (mode `0o300`) and a one-record segment size, so the roll cannot fsyn
 goroutines panic; tests make Prepare panic with a `storage.WithClock` clock that panics.
 
 Reads go through the cache: `Stream.Get` clamps the range in storage to the last ID the cache-fill
-loop has put into the LRU (`lastCached`), then takes what it can from the newest `subscriber_buffer`
-records (`recent`, a slot per ID under a shared lock, so caught-up tails never take the LRU's
-exclusive lock), the rest from the LRU in one `GetRange` lookup (one lock per read, not per ID);
-from the first evicted ID it reads the rest of the range from the WAL in one pass without caching
-it, so old reads never evict the records tails need. `Get` appends to a caller's slice, which
+loop has put into the cache (`lastCached`), then takes what it can from the cache in one `GetRange`
+lookup (one lock per read, not per ID); from the first miss it reads the rest of the range from the
+WAL in one pass without caching it. The cache is go-datalib's `ring.Ring`: record ID modulo
+`cache_size` picks the slot, so it holds the newest `cache_size` records. Reads change nothing in it
+and share its lock (an LRU's exclusive lock was 37% of the stream's CPU with 512 tails), and an older
+record never replaces a newer one, so a reload cannot undo what the feed cached meanwhile.
+`cacheBatch` uses `PutRange`, which needs consecutive IDs: the WAL follower ends with `ErrTruncated`
+rather than skip one. Keep `subscriber_buffer` at or below `cache_size`, or one batch replaces its
+own first records before the tails read them. `Get` appends to a caller's slice, which
 `ReadOffset` reuses between reads. `Stream.Add`
 waits until `lastCached` reaches its last ID before returning, and reported stream ranges end at
 `lastCached`.
@@ -124,7 +128,7 @@ Boundary rules, so they stay in one place:
   found by binary search on write times, which is exact only because `writeClock` never hands
   out a time earlier than the last stored one (wall clock, monotonic reading dropped).
 - `Delete` = `wal.TruncateContext` + `wal.CutOffsetContext`, so removal is exact and the record at
-  `end_id` stays as the new first record; `Stream.Del` then evicts the deleted IDs from the LRU.
+  `end_id` stays as the new first record; `Stream.Del` then removes the deleted IDs from the cache.
 - `ReadOffset` stops when `nextID >= start + max_records - 1`, so a `max_records` of 1 sends nothing
   and a reader caught up with the tail gets one record fewer than asked.
 - The gRPC server's receive limit is `grpc_max_recv_msg_size` (default 4 MiB, gRPC's own), lower

@@ -8,7 +8,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/barnowlsnest/go-datalib/v5/pkg/lru"
+	"github.com/barnowlsnest/go-datalib/v5/pkg/ring"
 	"github.com/barnowlsnest/go-logslib/v2/pkg/logger"
 	"github.com/barnowlsnest/go-logslib/v2/pkg/sharedlog"
 
@@ -58,9 +58,9 @@ type (
 		// maxReadBytes is the largest encoded size GetBatch returns.
 		maxReadBytes int
 		storage      *storage.Storage
-		lru          *lru.LRU[storage.Record]
-		// recent holds the newest subscriberBuffer records for caught-up tails.
-		recent *recent
+		// cache holds the newest records. Reads change nothing in it and share
+		// its lock, so tails do not wait for each other.
+		cache *ring.Ring[storage.Record]
 		// state, cancel and endErr are guarded by mu. cancel cancels Start's
 		// context; endErr is why Start returned: ErrStopped, the failure
 		// wrapped in ErrFeedStopped, or the cache-loading error.
@@ -76,7 +76,7 @@ type (
 		// takes mu, so a waiter that sees the stream stopped also sees whether
 		// it failed.
 		failed atomic.Bool
-		// lastCached is the highest ID the cache-fill loop has put into the LRU.
+		// lastCached is the highest ID the cache-fill loop has put into the cache.
 		// The loop receives IDs in order with no gaps, so every ID up to it has
 		// been cached; reads stop here so they never miss on a fresh record.
 		lastCached atomic.Uint64
@@ -137,15 +137,16 @@ func WithStorage(store *storage.Storage) Option {
 	}
 }
 
-func WithCache(cache *lru.LRU[storage.Record]) Option {
+func WithCache(cache *ring.Ring[storage.Record]) Option {
 	return func(s *Stream) {
-		s.lru = cache
+		s.cache = cache
 	}
 }
 
 // WithSubscriberBuffer sets how many new records may wait for the cache-fill
-// loop, and how many of the newest records caught-up tails read without the
-// LRU's lock.
+// loop, which is also the most it caches before it wakes the tails. Keep it at
+// or below the cache's capacity: a larger batch would replace its own first
+// records before a tail reads them, sending the tails to the WAL.
 func WithSubscriberBuffer(buffer int) Option {
 	return func(s *Stream) {
 		s.subscriberBuffer = buffer
@@ -153,8 +154,8 @@ func WithSubscriberBuffer(buffer int) Option {
 }
 
 // WithCacheSize sets how many of the newest records Start and ReconcileCache
-// load into the cache. Pass the LRU's capacity: older records would only be
-// evicted again by the newer ones. Zero or less loads the whole WAL range.
+// load into the cache. Pass the cache's capacity: older records would only be
+// replaced again by the newer ones. Zero or less loads the whole WAL range.
 func WithCacheSize(size int) Option {
 	return func(s *Stream) {
 		s.cacheSize = size
@@ -185,7 +186,6 @@ func New(opts ...Option) (*Stream, error) {
 		return nil, err
 	}
 
-	s.recent = newRecent(s.subscriberBuffer)
 	if s.maxReadBytes <= 0 {
 		s.maxReadBytes = DefaultMaxReadBytes
 	}
@@ -414,15 +414,12 @@ func (s *Stream) Add(ctx context.Context, records []*storage.Record) (AddResult,
 	return result, nil
 }
 
-// cacheBatch puts a batch from the cache-fill loop into the LRU and the recent
-// records, then moves lastCached up to its last record. Reads stop at
-// lastCached, so every record a read can ask for is in place before it moves.
+// cacheBatch puts a batch from the cache-fill loop into the cache, then moves
+// lastCached up to its last record. Reads stop at lastCached, so every record a
+// read can ask for is in place before it moves. The batch's IDs are
+// consecutive: the WAL follower ends with an error rather than skip one.
 func (s *Stream) cacheBatch(batch []*storage.Record) {
-	for _, r := range batch {
-		s.lru.Put(r.ID, r)
-	}
-
-	s.recent.put(batch...)
+	s.cache.PutRange(batch[0].ID, batch)
 	// Empty at Start (or after a full delete) leaves firstID at 0; the first
 	// cached record is the new stream start.
 	s.firstID.CompareAndSwap(0, batch[0].ID)
@@ -486,7 +483,7 @@ func (s *Stream) FirstID() uint64 {
 func (s *Stream) Info() Info {
 	firstID, walLastID := s.storage.Range()
 	visible := s.streamRange()
-	cacheEntriesCount := max(s.lru.Len(), 0)
+	cacheEntriesCount := max(s.cache.Len(), 0)
 
 	return Info{
 		FirstID:         visible.first,
@@ -542,40 +539,23 @@ func (s *Stream) getRange(
 	base := first - uint64(start)
 	records := growRecords(dst, last-first+1)
 
-	// A caught-up tail finds its whole range among the recent records.
-	records = s.recent.appendRange(first, last, records)
-	records, fits := budget.fit(records, start)
-	next := base + uint64(len(records))
-	if !fits || next > last {
-		return records, nil
-	}
-
 	// One range lookup takes the cache lock once per read. A lookup per ID took
 	// it once per record, and with many tails waking on the same batch the lock
 	// was the main CPU cost.
-	cached, err := s.lru.GetRange(next, last, records)
-	switch {
-	case err == nil:
-		cached, _ = budget.fit(cached, len(records))
-
+	cached, missErr := s.cache.GetRange(first, last, records)
+	cached, fits := budget.fit(cached, start)
+	if missErr == nil || !fits {
 		return cached, nil
-	case errors.Is(err, lru.ErrCacheMiss):
-		cached, fits = budget.fit(cached, len(records))
-		if !fits {
-			return cached, nil
-		}
+	}
 
-		// Read the rest of the range from the first miss with one WAL reader,
-		// which costs one open and one index lookup instead of one per record.
-		read, readErr := s.readRange(ctx, cached, base+uint64(len(cached)), last, budget)
-		if readErr != nil {
-			return records[:start], readErr
-		}
-
-		return read, nil
-	default:
+	// Read the rest of the range from the first miss with one WAL reader, which
+	// costs one open and one index lookup instead of one per record.
+	read, err := s.readRange(ctx, cached, base+uint64(len(cached)), last, budget)
+	if err != nil {
 		return records[:start], err
 	}
+
+	return read, nil
 }
 
 // growRecords returns dst with room for n more records, so a reused dst with
@@ -616,7 +596,7 @@ func (s *Stream) Del(ctx context.Context, upTo uint64) (DelResult, error) {
 
 	// DeleteRange costs at most one pass over the cache, where listing every
 	// deleted ID cost memory and lock time that grew with the deleted range.
-	s.lru.DeleteRange(oldFirst, evictBelow-1)
+	s.cache.DeleteRange(oldFirst, evictBelow-1)
 	s.notify()
 
 	return result, nil
@@ -631,7 +611,7 @@ func (s *Stream) ReconcileCache(ctx context.Context) error {
 	case <-ctx.Done():
 		return ctx.Err()
 	default:
-		s.lru.Clear()
+		s.cache.Clear()
 		firstID, lastID := s.storage.Range()
 		s.firstID.Store(firstID)
 		return s.fetchAndCacheRecords(ctx, firstID, lastID)
@@ -639,9 +619,8 @@ func (s *Stream) ReconcileCache(ctx context.Context) error {
 }
 
 // readRange reads [fromID, toID] from the WAL in one pass and appends each
-// record to records. The records are not cached: a reader far behind would
-// otherwise fill the cache with old records and evict the newest ones, which
-// every live tail reads, sending all of them to the WAL as well.
+// record to records. The records are not cached: the cache holds the newest
+// records, which every live tail reads, and has no room for older ones.
 // It stops once budget refuses a record, so a reader far behind does not read
 // its whole backlog into memory.
 func (s *Stream) readRange(
@@ -663,15 +642,16 @@ func (s *Stream) readRange(
 }
 
 // fetchAndCacheRecords loads the newest cacheSize records of [fromID, toID]
-// into the cache. Loading more would only have the newer records evict them.
+// into the cache. Loading more would only have the newer records replace them.
+// Records that arrive meanwhile are safe: the cache never replaces a newer
+// record with an older one.
 func (s *Stream) fetchAndCacheRecords(ctx context.Context, fromID, toID uint64) error {
 	if s.cacheSize > 0 && toID-fromID+1 > uint64(s.cacheSize) {
 		fromID = toID - uint64(s.cacheSize) + 1
 	}
 
 	return s.storage.ReadEach(ctx, fromID, toID, func(r *storage.Record) error {
-		s.lru.Put(r.ID, r)
-		s.recent.put(r)
+		s.cache.Put(r.ID, r)
 
 		return nil
 	})
@@ -681,7 +661,7 @@ func (s *Stream) validate() error {
 	switch {
 	case s.storage == nil:
 		return ErrNilStorage
-	case s.lru == nil:
+	case s.cache == nil:
 		return ErrNilCache
 	default:
 		return nil

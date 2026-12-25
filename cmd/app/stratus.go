@@ -14,7 +14,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/barnowlsnest/go-datalib/v5/pkg/lru"
+	"github.com/barnowlsnest/go-datalib/v5/pkg/ring"
 	"github.com/barnowlsnest/go-logslib/v2/pkg/logger"
 	"github.com/barnowlsnest/go-wallib/pkg/wal"
 	"golang.org/x/sync/errgroup"
@@ -391,7 +391,7 @@ func newStorage(
 func newStream(s *storage.Storage, appCfg *config.Config) (*stream.Stream, error) {
 	return stream.New(
 		stream.WithStorage(s),
-		stream.WithCache(lru.New[storage.Record](appCfg.CacheSize)),
+		stream.WithCache(ring.New[storage.Record](appCfg.CacheSize)),
 		stream.WithCacheSize(appCfg.CacheSize),
 		stream.WithSubscriberBuffer(appCfg.SubscriberBuffer),
 		stream.WithMaxReadBytes(appCfg.MaxReadBytes),

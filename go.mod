@@ -7,7 +7,7 @@ require (
 	charm.land/bubbletea/v2 v2.1.2
 	charm.land/lipgloss/v2 v2.1.1
 	github.com/barnowlsnest/go-configlib/v2 v2.2.0
-	github.com/barnowlsnest/go-datalib/v5 v5.6.0
+	github.com/barnowlsnest/go-datalib/v5 v5.7.0
 	github.com/barnowlsnest/go-logslib/v2 v2.4.0
 	github.com/barnowlsnest/go-wallib v1.9.0
 	github.com/charmbracelet/colorprofile v0.4.3

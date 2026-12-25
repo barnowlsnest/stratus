@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/barnowlsnest/go-datalib/v5/pkg/lru"
+	"github.com/barnowlsnest/go-datalib/v5/pkg/ring"
 	"github.com/barnowlsnest/go-wallib/pkg/wal"
 	"github.com/stretchr/testify/suite"
 
@@ -34,7 +34,7 @@ type started struct {
 	stream   *stream.Stream
 	wal      *wal.WAL
 	storage  *storage.Storage
-	cache    *lru.LRU[storage.Record]
+	cache    *ring.Ring[storage.Record]
 	startErr <-chan error
 }
 
@@ -57,20 +57,12 @@ func (s *StreamSuite) start(preload int) *started {
 	return s.startSized(preload, 1024, 0)
 }
 
-// startSized is start with an LRU of capacity and a stream that preloads the
+// startSized is start with a cache of capacity and a stream that preloads the
 // newest cacheSize records (zero preloads all of them).
 func (s *StreamSuite) startSized(preload, capacity, cacheSize int) *started {
 	s.T().Helper()
 
-	return s.startBuffered(preload, capacity, cacheSize, 1)
-}
-
-// startBuffered is startSized with a subscriber buffer of buffer, which also
-// sets how many of the newest records the stream keeps for caught-up tails.
-func (s *StreamSuite) startBuffered(preload, capacity, cacheSize, buffer int) *started {
-	s.T().Helper()
-
-	return s.startWith(startConfig{preload: s.newRecords(preload), capacity: capacity, cacheSize: cacheSize, buffer: buffer})
+	return s.startWith(startConfig{preload: s.newRecords(preload), capacity: capacity, cacheSize: cacheSize, buffer: 1})
 }
 
 // startConfig is what startWith builds a stream from; zero read limits keep the
@@ -108,7 +100,7 @@ func (s *StreamSuite) startWith(cfg startConfig) *started {
 		s.Require().NoError(err)
 	}
 
-	cache := lru.New[storage.Record](cfg.capacity)
+	cache := ring.New[storage.Record](cfg.capacity)
 	str, err := stream.New(
 		stream.WithStorage(st),
 		stream.WithCache(cache),
@@ -224,7 +216,7 @@ func (s *StreamSuite) TestAddAfterStopReturnsResult() {
 }
 
 // cachedIDs lists which of the IDs 1..upTo are in the cache.
-func cachedIDs(cache *lru.LRU[storage.Record], upTo uint64) []uint64 {
+func cachedIDs(cache *ring.Ring[storage.Record], upTo uint64) []uint64 {
 	var ids []uint64
 	for id := uint64(1); id <= upTo; id++ {
 		if _, err := cache.Get(id); err == nil {
@@ -276,8 +268,8 @@ func (s *StreamSuite) TestGetReadsEvictedRecords() {
 
 	for _, tc := range tests {
 		s.Run(tc.name, func() {
-			// Preloading 4 of 10 records caches only IDs 7..10. The LRU is large
-			// enough that nothing read back is evicted.
+			// Preloading 4 of 10 records caches only IDs 7..10. The cache has
+			// room for the others, so caching what Get read would show.
 			str := s.startSized(10, 1024, 4)
 
 			records, err := str.stream.Get(context.Background(), tc.fromID, tc.toID, nil)
@@ -300,11 +292,10 @@ func (s *StreamSuite) TestGetReadsEvictedRecords() {
 }
 
 // Get returns the right records, in order and after what dst already holds,
-// whether they come from the newest records kept for tails, from the LRU or
-// from the WAL. With a buffer of 8 the stream keeps IDs 13..20 for tails, and
-// an LRU of 2 has evicted most of the older ones.
-func (s *StreamSuite) TestGetAppendsFromRecentRecords() {
-	str := s.startBuffered(0, 2, 0, 8)
+// whether they come from the cache or from the WAL. After 20 records a cache of
+// 8 holds IDs 13..20.
+func (s *StreamSuite) TestGetAppendsToDst() {
+	str := s.startSized(0, 8, 0)
 	for range 4 {
 		_, err := str.stream.Add(context.Background(), s.newRecords(5))
 		s.Require().NoError(err)
@@ -318,9 +309,9 @@ func (s *StreamSuite) TestGetAppendsFromRecentRecords() {
 		toID        uint64
 		expectedIDs []uint64
 	}{
-		{name: "only recent records", fromID: 15, toID: 20, expectedIDs: []uint64{999, 15, 16, 17, 18, 19, 20}},
-		{name: "older and recent records", fromID: 10, toID: 14, expectedIDs: []uint64{999, 10, 11, 12, 13, 14}},
-		{name: "only older records", fromID: 1, toID: 4, expectedIDs: []uint64{999, 1, 2, 3, 4}},
+		{name: "only cached records", fromID: 15, toID: 20, expectedIDs: []uint64{999, 15, 16, 17, 18, 19, 20}},
+		{name: "evicted and cached records", fromID: 10, toID: 14, expectedIDs: []uint64{999, 10, 11, 12, 13, 14}},
+		{name: "only evicted records", fromID: 1, toID: 4, expectedIDs: []uint64{999, 1, 2, 3, 4}},
 	}
 
 	for _, tc := range tests {
@@ -480,13 +471,12 @@ func recordIDs(records []*storage.Record) []uint64 {
 
 // GetBatch stops at the max read batch size and before the record that would
 // take the encoded size past maxReadBytes, whether the records come from the
-// newest records kept for tails, from the LRU or from the WAL, and always
-// returns the first record even when it alone is over the budget. All records
-// have 10-byte payloads, which the budget counts as 30 bytes with overhead.
+// cache or from the WAL, and always returns the first record even when it alone
+// is over the budget. All records have 10-byte payloads, which the budget
+// counts as 30 bytes with overhead.
 func (s *StreamSuite) TestGetBatchLimits() {
 	const (
-		recent = iota
-		cached
+		cached = iota
 		evicted
 	)
 
@@ -498,11 +488,8 @@ func (s *StreamSuite) TestGetBatchLimits() {
 		maxReadBytes int
 		expectedIDs  []uint64
 	}{
-		{name: "recent, cut by bytes", source: recent, fromID: 1, maxReadBatch: 1024, maxReadBytes: 95, expectedIDs: []uint64{1, 2, 3}},
-		{name: "recent, budget exactly met", source: recent, fromID: 5, maxReadBatch: 1024, maxReadBytes: 90, expectedIDs: []uint64{5, 6, 7}},
-		{name: "recent, record over budget", source: recent, fromID: 1, maxReadBatch: 1024, maxReadBytes: 5, expectedIDs: []uint64{1}},
-		{name: "recent, cut by count", source: recent, fromID: 1, maxReadBatch: 4, maxReadBytes: 1 << 20, expectedIDs: []uint64{1, 2, 3, 4}},
 		{name: "cached, cut by bytes", source: cached, fromID: 1, maxReadBatch: 1024, maxReadBytes: 95, expectedIDs: []uint64{1, 2, 3}},
+		{name: "cached, budget exactly met", source: cached, fromID: 5, maxReadBatch: 1024, maxReadBytes: 90, expectedIDs: []uint64{5, 6, 7}},
 		{name: "cached, record over budget", source: cached, fromID: 1, maxReadBatch: 1024, maxReadBytes: 5, expectedIDs: []uint64{1}},
 		{name: "cached, cut by count", source: cached, fromID: 1, maxReadBatch: 4, maxReadBytes: 1 << 20, expectedIDs: []uint64{1, 2, 3, 4}},
 		{name: "evicted, cut by bytes", source: evicted, fromID: 1, maxReadBatch: 1024, maxReadBytes: 95, expectedIDs: []uint64{1, 2, 3}},
@@ -516,21 +503,17 @@ func (s *StreamSuite) TestGetBatchLimits() {
 
 	for _, tc := range tests {
 		s.Run(tc.name, func() {
-			// recent keeps all 10 records for tails; cached keeps only ID 10 there
-			// and the rest in the LRU; evicted preloads only IDs 7..10, so reads
-			// from ID 1 go to the WAL.
+			// cached preloads all 10 records; evicted only IDs 7..10, so reads from
+			// ID 1 go to the WAL.
 			cfg := startConfig{
 				preload:      s.newSizedRecords(10, 10),
 				capacity:     1024,
-				buffer:       64,
+				buffer:       1,
 				maxReadBatch: tc.maxReadBatch,
 				maxReadBytes: tc.maxReadBytes,
 			}
-			switch tc.source {
-			case cached:
-				cfg.buffer = 1
-			case evicted:
-				cfg.buffer, cfg.cacheSize = 1, 4
+			if tc.source == evicted {
+				cfg.cacheSize = 4
 			}
 			str := s.startWith(cfg)
 
@@ -560,7 +543,7 @@ func (s *StreamSuite) TestGetIgnoresBatchLimits() {
 // Get refuses a range with a zero ID, or one that holds more than the max range
 // records once clamped to the cached window, and hands dst back untouched, so
 // a refused read never reads records into memory. Ranges within the limit are
-// read wherever the records are: IDs 1..6 are no longer in the LRU.
+// read wherever the records are: IDs 1..6 are not in the cache.
 func (s *StreamSuite) TestGetRangeLimit() {
 	str := s.startWith(startConfig{
 		preload:   s.newRecords(10),
