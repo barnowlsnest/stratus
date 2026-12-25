@@ -93,14 +93,8 @@ type (
 		beforeCache func([]*storage.Record)
 	}
 
-	// Item is a single stream entry.
-	Item struct {
-		// ID is the LSN assigned by the WAL. Zero on the write path; populated on reads.
-		ID       uint64
-		DedupKey uint64
-		RawBytes []byte
-	}
-
+	// Range is the inclusive range of IDs from first to last. The range of an
+	// empty stream is 0-0: 0 is never a record's ID.
 	Range struct {
 		first uint64
 		last  uint64
@@ -124,11 +118,13 @@ func (r Range) First() uint64 { return r.first }
 
 func (r Range) Last() uint64 { return r.last }
 
-func NewItem(dedupKey uint64, rawBytes []byte) *Item {
-	return &Item{
-		DedupKey: dedupKey,
-		RawBytes: rawBytes,
+// count is how many IDs the range holds.
+func (r Range) count() uint64 {
+	if r.first == 0 {
+		return 0
 	}
+
+	return r.last - r.first + 1
 }
 
 func WithStorage(store *storage.Storage) Option {
@@ -225,11 +221,8 @@ func (s *Stream) Start(ctx context.Context) (err error) {
 
 	first, last := s.storage.Range()
 	s.firstID.Store(first)
-
-	if first > 0 && last > 0 {
-		if err := s.fetchAndCacheRecords(runCtx, first, last); err != nil {
-			return err
-		}
+	if err := s.fetchAndCacheRecords(runCtx, first, last); err != nil {
+		return err
 	}
 	s.lastCached.Store(last)
 
@@ -243,6 +236,14 @@ func (s *Stream) Start(ctx context.Context) (err error) {
 	s.mu.Lock()
 	close(s.startedChan)
 	s.mu.Unlock()
+
+	return s.followFeed(sub)
+}
+
+// followFeed caches every record sub delivers and wakes the tails, until the
+// feed ends. It returns nil after a normal stop, and ErrFeedStopped wrapping
+// the cause when the feed failed.
+func (s *Stream) followFeed(sub *storage.Subscription) error {
 	limit := max(s.subscriberBuffer, 1)
 	batch := make([]*storage.Record, 0, limit)
 	records := sub.Records()
@@ -481,14 +482,15 @@ func (s *Stream) FirstID() uint64 {
 }
 
 func (s *Stream) Info() Info {
-	firstID, walLastID := s.storage.Range()
+	first, last := s.storage.Range()
+	stored := Range{first: first, last: last}
 	visible := s.streamRange()
 	cacheEntriesCount := max(s.cache.Len(), 0)
 
 	return Info{
 		FirstID:         visible.first,
 		LastID:          visible.last,
-		FSRecords:       walLastID - firstID + 1,
+		FSRecords:       stored.count(),
 		CachedRecords:   uint64(cacheEntriesCount),
 		MaxRangeRecords: s.storage.MaxRangeRecords(),
 	}
@@ -498,17 +500,18 @@ func (s *Stream) Info() Info {
 // slice. Both IDs must be non-zero, and the range clamped to the cached window
 // must hold at most the storage's max range records (storage.ClampReadRange),
 // so a read never holds more than that many records, wherever they are read
-// from. A caller reading repeatedly can pass the previous result back as dst[:0] so each read does not allocate a new slice: with 512 tails
-// those slices were 68% of the bytes the stream allocated. On an error it
-// returns dst with its original length, so the caller keeps the slice: a tail
-// waiting for new records gets ErrOutOfBounds on every check.
+// from. A caller reading repeatedly can pass the previous result back as
+// dst[:0] so each read does not allocate a new slice: with 512 tails those
+// slices were 68% of the bytes the stream allocated. On an error it returns dst
+// with its original length, so the caller keeps the slice: a tail waiting for
+// new records gets ErrOutOfBounds on every check.
 func (s *Stream) Get(ctx context.Context, fromID, toID uint64, dst []*storage.Record) ([]*storage.Record, error) {
 	first, last, err := s.storage.ClampReadRange(fromID, toID, s.firstID.Load(), s.lastCached.Load())
 	if err != nil {
 		return dst, err
 	}
 
-	return s.getRange(ctx, first, last, dst, &readBudget{})
+	return s.getRange(ctx, Range{first: first, last: last}, dst, &readBudget{})
 }
 
 // GetBatch is Get for a read sent as one message, such as a tail's. It reads at
@@ -525,24 +528,27 @@ func (s *Stream) GetBatch(ctx context.Context, fromID, toID uint64, dst []*stora
 		return dst, err
 	}
 
-	return s.getRange(ctx, first, last, dst, &readBudget{limit: s.maxReadBytes})
+	return s.getRange(ctx, Range{first: first, last: last}, dst, &readBudget{limit: s.maxReadBytes})
 }
 
-// getRange appends the records first through last to dst, an already clamped
-// range, until budget stops taking them.
+// getRange appends the records of ids, an already clamped range, to dst until
+// budget stops taking them.
 func (s *Stream) getRange(
-	ctx context.Context, first, last uint64, dst []*storage.Record, budget *readBudget,
+	ctx context.Context,
+	ids Range,
+	dst []*storage.Record,
+	budget *readBudget,
 ) ([]*storage.Record, error) {
 	// The next ID to read is always base plus the length of records. Should
 	// base wrap below zero, adding the length wraps it back.
 	start := len(dst)
-	base := first - uint64(start)
-	records := growRecords(dst, last-first+1)
+	base := ids.first - uint64(start)
+	records := growRecords(dst, ids.count())
 
 	// One range lookup takes the cache lock once per read. A lookup per ID took
 	// it once per record, and with many tails waking on the same batch the lock
 	// was the main CPU cost.
-	cached, missErr := s.cache.GetRange(first, last, records)
+	cached, missErr := s.cache.GetRange(ids.first, ids.last, records)
 	cached, fits := budget.fit(cached, start)
 	if missErr == nil || !fits {
 		return cached, nil
@@ -550,7 +556,8 @@ func (s *Stream) getRange(
 
 	// Read the rest of the range from the first miss with one WAL reader, which
 	// costs one open and one index lookup instead of one per record.
-	read, err := s.readRange(ctx, cached, base+uint64(len(cached)), last, budget)
+	missed := Range{first: base + uint64(len(cached)), last: ids.last}
+	read, err := s.readRange(ctx, missed, cached, budget)
 	if err != nil {
 		return records[:start], err
 	}
@@ -607,26 +614,29 @@ func (s *Stream) Del(ctx context.Context, upTo uint64) (DelResult, error) {
 // range, guaranteeing that no entries deleted from disk survive as stale cache
 // entries afterward.
 func (s *Stream) ReconcileCache(ctx context.Context) error {
-	select {
-	case <-ctx.Done():
-		return ctx.Err()
-	default:
-		s.cache.Clear()
-		firstID, lastID := s.storage.Range()
-		s.firstID.Store(firstID)
-		return s.fetchAndCacheRecords(ctx, firstID, lastID)
+	if err := ctx.Err(); err != nil {
+		return err
 	}
+
+	s.cache.Clear()
+	first, last := s.storage.Range()
+	s.firstID.Store(first)
+
+	return s.fetchAndCacheRecords(ctx, first, last)
 }
 
-// readRange reads [fromID, toID] from the WAL in one pass and appends each
-// record to records. The records are not cached: the cache holds the newest
-// records, which every live tail reads, and has no room for older ones.
+// readRange reads the records of ids from the WAL in one pass and appends each
+// to records. The records are not cached: the cache holds the newest records,
+// which every live tail reads, and has no room for older ones.
 // It stops once budget refuses a record, so a reader far behind does not read
 // its whole backlog into memory.
 func (s *Stream) readRange(
-	ctx context.Context, records []*storage.Record, fromID, toID uint64, budget *readBudget,
+	ctx context.Context,
+	ids Range,
+	records []*storage.Record,
+	budget *readBudget,
 ) ([]*storage.Record, error) {
-	err := s.storage.ReadEach(ctx, fromID, toID, func(r *storage.Record) error {
+	err := s.storage.ReadEach(ctx, ids.first, ids.last, func(r *storage.Record) error {
 		if !budget.take(len(r.Bytes)) {
 			return errBudgetSpent
 		}
@@ -644,8 +654,12 @@ func (s *Stream) readRange(
 // fetchAndCacheRecords loads the newest cacheSize records of [fromID, toID]
 // into the cache. Loading more would only have the newer records replace them.
 // Records that arrive meanwhile are safe: the cache never replaces a newer
-// record with an older one.
+// record with an older one. On an empty stream, 0-0, it loads nothing.
 func (s *Stream) fetchAndCacheRecords(ctx context.Context, fromID, toID uint64) error {
+	if fromID == 0 {
+		return nil
+	}
+
 	if s.cacheSize > 0 && toID-fromID+1 > uint64(s.cacheSize) {
 		fromID = toID - uint64(s.cacheSize) + 1
 	}

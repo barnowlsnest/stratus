@@ -72,6 +72,25 @@ tasks:
       - task: go-lint
       - task: go-test
 
+  load-compare:
+    desc: Compare the server in the working tree with the one at BASE (default origin/main) under load.
+      Everything after `--` is passed to loadcmp, e.g. `task load-compare BASE=main -- --runs 4`
+    vars:
+      BASE: '{{.BASE | default "origin/main"}}'
+      LOAD: '{{.DIST}}/load'
+    cmds:
+      - rm -rf '{{.LOAD}}'
+      - mkdir -p '{{.LOAD}}/src'
+      - git archive --output '{{.LOAD}}/src.tar' '{{.BASE}}'
+      - tar -xf '{{.LOAD}}/src.tar' -C '{{.LOAD}}/src'
+      - cd '{{.LOAD}}/src' && CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o ../base ./cmd/app/stratus.go
+      - rm -rf '{{.LOAD}}/src' '{{.LOAD}}/src.tar'
+      - CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o '{{.LOAD}}/head' '{{.CMD_ROOT}}/app/stratus.go'
+      - go build -o '{{.LOAD}}/loadcmp' '{{.CMD_ROOT}}/loadcmp'
+      - "'{{.LOAD}}/loadcmp' --base '{{.LOAD}}/base' --head '{{.LOAD}}/head' {{.CLI_ARGS}} > '{{.LOAD}}/results.txt'"
+      - cat '{{.LOAD}}/results.txt'
+      - "echo 'Compare with: benchstat -col /build {{.LOAD}}/results.txt'"
+
   clear:
     cmds:
       - rm -rf '{{.DIST}}'

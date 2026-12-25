@@ -173,6 +173,39 @@ Server side:
 
 An index inside each WAL segment, for reads outside the cache, would raise these ceilings.
 
+### Comparing two builds
+
+`task load-compare` measures what a change does to a running server. It builds the server from the
+working tree (`head`) and from `BASE` (`base`), and puts the same load on both. A default run takes
+about 3 minutes:
+
+```sh
+task load-compare                             # against origin/main
+task load-compare BASE=main -- --runs 4       # against another ref, with other loadcmp flags
+benchstat -col /build dist/load/results.txt   # go install golang.org/x/perf/cmd/benchstat@latest
+```
+
+| Scenario  | Load                                                                                         |
+|-----------|----------------------------------------------------------------------------------------------|
+| `Live`    | 512 caught-up `ReadOffset` tails, while one writer adds 64 records of 100 bytes every 10 ms   |
+| `CatchUp` | 512 tails that each read the newest 3,000 records 30 times, from a cache of the default size  |
+
+Each result has the wall time, the server's CPU time and peak RSS from its start to its exit, and the
+number of messages the tails received. `Live` also has the time from just before an `Add` to a tail
+receiving its records (`p50-us`, `p99-us`), which includes the fsync. A missing or out-of-order
+record fails the run.
+
+`loadcmp` takes its settings like the server, from flags or uppercased environment variables: `runs`
+(default 6), `tails` (512), `adds` (1000 batches in `Live`) and `rounds` (30 reads per tail in
+`CatchUp`).
+
+Every run starts a new server with an empty temporary WAL, and the two builds take turns going first.
+Server settings in the environment, such as `CACHE_SIZE`, apply to both builds, except the address,
+WAL directory, log level, auth, TLS and pprof, which the tool sets itself. With a `CACHE_SIZE` below
+3,000, `CatchUp` also reads from the WAL, so do not compare it with a default run. The clients run on the
+same machine and compete with the server for CPU, so compare the two builds with each other and do
+not read the numbers as what a server can handle.
+
 ### Tail message size
 
 `max_read_bytes` caps the encoded size of each `ReadOffset` message, counting every record as its
@@ -444,6 +477,7 @@ task go-build-app             # runs sanity (fmt, vet, lint, test), then builds 
 task go-build-cli             # same, for ./dist/cli/stratuscli
 task go-build-cli-dist        # same, cross-built to ./dist/cli/stratuscli-{linux-amd64,linux-arm64,darwin-arm64}
 task sanity                   # fmt, vet, lint, test
+task load-compare             # load test this tree against origin/main; see "Comparing two builds"
 task buf-gen                  # regenerate gRPC code from proto
 task buf-build                # update proto deps and build the descriptor set
 task docker-build             # build the server image (app.Dockerfile)
@@ -496,6 +530,7 @@ stratuscli --tui
 |----------------------|------------------------------------------------------------------|
 | `proto/`, `api/`     | service definition, and the buf-generated stubs (`task buf-gen`) |
 | `cmd/app/`           | the server: config, gRPC handlers, wiring                        |
+| `cmd/loadcmp/`       | load test that compares two server builds (`task load-compare`)  |
 | `cmd/cli/`           | `stratuscli` — one command per RPC, plus the TUI                 |
 | `internal/stream/`   | the cache of newest records over the WAL, and the live-tail fan-out |
 | `internal/storage/`  | WAL access, range validation, dedup on write                     |

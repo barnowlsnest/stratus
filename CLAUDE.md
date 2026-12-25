@@ -12,6 +12,7 @@ task sanity                            # go fmt, go vet, golangci-lint --fix, go
 task go-build-app                      # sanity, then ./dist/app/stratus
 task go-build-cli                      # sanity, then ./dist/cli/stratuscli
 task go-build-cli-dist                 # cross-built CLI binaries (linux amd64/arm64, darwin arm64)
+task load-compare                      # load test the working tree against origin/main (BASE=<ref>, flags after `--`)
 task buf-gen                           # regenerate api/grpc from proto/
 task docker-run                        # build the image and start compose.local.yaml
 task docker-run-cli -- info            # CLI in a container; args after `--` go to stratuscli
@@ -144,6 +145,13 @@ needs a matching DTO/conversion change there.
 
 `cmd/cli` is a cobra CLI (one command per RPC) plus a bubbletea TUI (`--tui`) in `cmd/cli/tui`.
 
+`cmd/loadcmp` is a development tool, not shipped: it starts two server binaries in turn under the same
+load and prints Go benchmark lines for `benchstat -col /build`. Use it for changes to the stream, the
+tails or gRPC settings, where a Go benchmark cannot show whether a difference matters on a running
+server. It calls the generated stubs, not `stratusv1`, because it counts messages; its flow-control
+windows must stay equal to those `stratusv1.Dial` sets. CPU time and peak RSS come from the exited
+process, so they include startup and the preload.
+
 `ReadOffset` reads through `Stream.GetBatch`, which bounds each message: at most
 `max_batch_read_size` records (`storage.ClampBatch`) and `max_read_bytes` of encoded size, always
 at least one record. The budget counts each record as its payload plus `recordOverhead` (20 bytes,
@@ -163,6 +171,8 @@ records, wherever they are read from.
 - Tests use `testify/suite` with table-driven cases and `actual`/`expected` naming.
 - Durations cross the API as `google.protobuf.Duration` (`durationpb`) and `time.Duration` in the
   client DTOs — never a bare nanosecond integer.
+- Every binary in `cmd/` takes its settings from a tagged struct resolved by `go-configlib` (flag, then
+  uppercased env var, then default). Only the flags of `stratuscli`'s subcommands are defined by hand.
 - Dependencies are constructor options (`storage.WithWAL`, `stream.WithCache`, …), validated in `New`.
 - `golangci-lint` runs with `--fix` and enables `funlen`, `gocyclo`, `dupl`, `lll`, `gosec` among
   others — keep functions under 100 lines and lines under 150 chars.
