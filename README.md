@@ -188,7 +188,7 @@ benchstat -col /build dist/load/results.txt   # go install golang.org/x/perf/cmd
 | Scenario  | Load                                                                                         |
 |-----------|----------------------------------------------------------------------------------------------|
 | `Live`    | 512 caught-up `ReadOffset` tails, while one writer adds 64 records of 100 bytes every 10 ms   |
-| `CatchUp` | 512 tails that each read the newest 3,000 records 30 times, all from the cache                |
+| `CatchUp` | 512 tails that each read the newest 3,000 records 30 times, from a cache of the default size  |
 
 Each result has the wall time, the server's CPU time and peak RSS from its start to its exit, and the
 number of messages the tails received. `Live` also has the time from just before an `Add` to a tail
@@ -201,7 +201,8 @@ record fails the run.
 
 Every run starts a new server with an empty temporary WAL, and the two builds take turns going first.
 Server settings in the environment, such as `CACHE_SIZE`, apply to both builds, except the address,
-WAL directory, log level, auth, TLS and pprof, which the tool sets itself. The clients run on the
+WAL directory, log level, auth, TLS and pprof, which the tool sets itself. With a `CACHE_SIZE` below
+3,000, `CatchUp` also reads from the WAL, so do not compare it with a default run. The clients run on the
 same machine and compete with the server for CPU, so compare the two builds with each other and do
 not read the numbers as what a server can handle.
 

@@ -23,7 +23,7 @@ const (
 	liveSettle = 300 * time.Millisecond
 
 	// catchUpRecords is below the default cache_size, so every read is served
-	// from the cache.
+	// from the cache. With a smaller CACHE_SIZE the reads also go to the WAL.
 	catchUpRecords = 3000
 )
 
