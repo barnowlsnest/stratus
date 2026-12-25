@@ -448,6 +448,31 @@ func (s *StreamSuite) TestFirstIDFromEmptyStart() {
 	s.Equal(uint64(3), str.stream.FirstID())
 }
 
+// An empty stream has the range 0-0, which holds no records: Info counts none
+// and ReconcileCache has nothing to load.
+func (s *StreamSuite) TestInfoAndReconcileBySize() {
+	tests := []struct {
+		name     string
+		preload  int
+		expected stream.Info
+	}{
+		{name: "empty", preload: 0, expected: stream.Info{}},
+		{name: "one record", preload: 1, expected: stream.Info{FirstID: 1, LastID: 1, CachedRecords: 1, FSRecords: 1}},
+		{name: "several records", preload: 3, expected: stream.Info{FirstID: 1, LastID: 3, CachedRecords: 3, FSRecords: 3}},
+	}
+
+	for _, tc := range tests {
+		s.Run(tc.name, func() {
+			str := s.start(tc.preload).stream
+			tc.expected.MaxRangeRecords = str.Info().MaxRangeRecords
+
+			s.Equal(tc.expected, str.Info())
+			s.Require().NoError(str.ReconcileCache(context.Background()))
+			s.Equal(tc.expected, str.Info())
+		})
+	}
+}
+
 // newSizedRecords builds count records of size bytes each, with dedup keys
 // unique within the suite.
 func (s *StreamSuite) newSizedRecords(count, size int) []*storage.Record {
