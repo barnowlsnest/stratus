@@ -48,8 +48,8 @@ type Config struct {
 	MaxBatchReadSize  int           `name:"max_batch_read_size" default:"1024" usage:"maximum number of records in one ReadOffset message"`
 	MaxRangeRecords   int           `name:"max_range_records" default:"128" usage:"maximum number of records one ReadRange returns"`
 	MaxReadBytes      int           `name:"max_read_bytes" default:"32000" usage:"maximum encoded bytes in one ReadOffset message"`
-	CacheSize         int           `name:"cache_size" default:"4096" usage:"preloader LRU capacity"`
-	SubscriberBuffer  int           `name:"subscriber_buffer" default:"1024" usage:"wal follower queue size, and newest records kept for tails"`
+	CacheSize         int           `name:"cache_size" default:"4096" usage:"newest records kept in memory"`
+	SubscriberBuffer  int           `name:"subscriber_buffer" default:"1024" usage:"wal follower queue size; keep it at or below cache_size"`
 	Port              int           `name:"port" default:"8000" usage:"port to listen on"`
 	WALBatchSize      int           `name:"wal_batch_size" usage:"number of wal records per fsync batch"`
 	WALMaxRecordSize  int           `name:"wal_max_record_size" usage:"maximum wal record size in bytes"`

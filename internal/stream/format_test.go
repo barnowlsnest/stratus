@@ -5,7 +5,7 @@ import (
 	"context"
 	"time"
 
-	"github.com/barnowlsnest/go-datalib/v5/pkg/lru"
+	"github.com/barnowlsnest/go-datalib/v5/pkg/ring"
 	"github.com/barnowlsnest/go-wallib/pkg/wal"
 
 	"github.com/barnowlsnest/stratus/internal/dedup"
@@ -41,7 +41,7 @@ func (s *StreamSuite) TestStartFailsOnBadLastRecord() {
 
 			str, err := stream.New(
 				stream.WithStorage(st),
-				stream.WithCache(lru.New[storage.Record](16)),
+				stream.WithCache(ring.New[storage.Record](16)),
 				stream.WithCacheSize(tc.cacheSize),
 			)
 			s.Require().NoError(err)
