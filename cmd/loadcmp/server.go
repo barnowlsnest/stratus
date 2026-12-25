@@ -37,20 +37,19 @@ const (
 	preloadAdds  = 10
 	preloadBatch = 500
 
-	// stopTimeout is longer than the server's default shutdown_timeout.
+	// stopTimeout is how long a server may take to stop before it is killed. It
+	// is longer than the server's default shutdown_timeout.
 	stopTimeout = 45 * time.Second
 )
 
-var (
-	errServerExited = errors.New("server exited")
-	errStopTimeout  = errors.New("server did not stop in time and was killed")
-)
+var errServerExited = errors.New("server exited")
 
 type (
 	// server is a running stratus process with its own temporary WAL.
 	server struct {
 		cmd     *exec.Cmd
-		done    chan struct{} // closed once the process has exited
+		cancel  context.CancelFunc // asks the process to stop
+		done    chan struct{}      // closed once the process has exited
 		walDir  string
 		conns   []*grpc.ClientConn
 		clients []pb.StreamServiceClient
@@ -65,6 +64,8 @@ type (
 )
 
 // startServer starts the binary at path on a free port and preloads its stream.
+// The server is asked to stop when ctx ends. Unless it returns an error, the
+// caller must call stop, also after ctx ends.
 func startServer(ctx context.Context, path string) (*server, error) {
 	port, err := freePort(ctx)
 	if err != nil {
@@ -75,16 +76,21 @@ func startServer(ctx context.Context, path string) (*server, error) {
 		return nil, err
 	}
 
-	cmd := exec.Command(path) //nolint:gosec,noctx // the caller's own build; stop ends it with SIGTERM
+	cmdCtx, cancel := context.WithCancel(ctx)
+	cmd := exec.CommandContext(cmdCtx, path) //nolint:gosec // the caller's own build
+	cmd.Cancel = func() error { return cmd.Process.Signal(syscall.SIGTERM) }
+	cmd.WaitDelay = stopTimeout
 	// Other server settings, such as CACHE_SIZE, pass through to both builds.
 	cmd.Env = append(os.Environ(), "HOST="+localhost, "PORT="+strconv.Itoa(port), "WAL_DIR="+walDir, "LOG_LEVEL=error",
 		"AUTH_TOKEN=", "TLS_CERT_FILE=", "TLS_KEY_FILE=", "PPROF_ADDR=")
 	cmd.Stderr = os.Stderr
 	if err := cmd.Start(); err != nil {
+		cancel()
+
 		return nil, errors.Join(err, os.RemoveAll(walDir))
 	}
 
-	s := &server{cmd: cmd, done: make(chan struct{}), walDir: walDir}
+	s := &server{cmd: cmd, cancel: cancel, done: make(chan struct{}), walDir: walDir}
 	go func() {
 		defer close(s.done)
 		_ = cmd.Wait() // stop reads the outcome from cmd.ProcessState
@@ -193,16 +199,8 @@ func (s *server) stop() (usage, error) {
 		errs = append(errs, conn.Close())
 	}
 
-	if err := s.cmd.Process.Signal(syscall.SIGTERM); err != nil && !errors.Is(err, os.ErrProcessDone) {
-		errs = append(errs, err)
-	}
-	select {
-	case <-s.done:
-	case <-time.After(stopTimeout):
-		errs = append(errs, errStopTimeout, s.cmd.Process.Kill())
-		<-s.done
-	}
-
+	s.cancel()
+	<-s.done
 	state := s.cmd.ProcessState
 	if !state.Success() {
 		errs = append(errs, fmt.Errorf("%w: %s", errServerExited, state))

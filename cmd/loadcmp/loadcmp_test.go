@@ -27,7 +27,7 @@ func (s *LoadcmpTestSuite) TestCompare() {
 	s.T().Setenv("TMPDIR", tmp)
 	s.T().Setenv("AUTH_TOKEN", "must not reach the server")
 	bin := filepath.Join(s.T().TempDir(), "stratus")
-	output, err := exec.Command("go", "build", "-o", bin, "../app/stratus.go").CombinedOutput()
+	output, err := exec.CommandContext(s.T().Context(), "go", "build", "-o", bin, "../app/stratus.go").CombinedOutput()
 	s.Require().NoError(err, string(output))
 
 	var out bytes.Buffer
