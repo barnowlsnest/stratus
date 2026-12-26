@@ -33,8 +33,11 @@ import (
 )
 
 const (
-	stopTimeout  = 5 * time.Second
-	startTimeout = 30 * time.Second
+	stopTimeout = 5 * time.Second
+	// newTopicTimeout is how long the stream of a topic an Add creates may take
+	// to start. It is not start_timeout: a new topic has no records to load, and
+	// its creation holds up the lookups of every topic.
+	newTopicTimeout = 30 * time.Second
 
 	addrField    = "addr"
 	timeoutField = "timeout"
@@ -131,7 +134,7 @@ func run() error {
 	// If a stream never got ready (a signal, a failed Start or the start
 	// timeout), nothing is served, but run still waits below for the shutdown
 	// and the cache loads to end, so no WAL closes under its load.
-	ready, startErr := waitForStream(sigCtx, sysCtx, allTopics, startTimeout)
+	ready, startErr := waitForStream(sigCtx, sysCtx, allTopics, appCfg)
 	if ready {
 		g.Go(func() error {
 			appLogger.Info("streams are ready")
@@ -200,12 +203,12 @@ type startWaiter interface {
 	WaitForStart(ctx context.Context, timeout time.Duration) error
 }
 
-// waitForStream waits up to timeout for each stream's cache to be warm. A
+// waitForStream waits up to start_timeout for each stream's cache to be warm. A
 // stream that failed to start ends sysCtx with its error as the cause, and that
 // error is returned instead of sysCtx's. A signal (sigCtx ending first) is a
 // normal stop: ready is false and err is nil.
-func waitForStream(sigCtx, sysCtx context.Context, str startWaiter, timeout time.Duration) (ready bool, err error) {
-	err = str.WaitForStart(sysCtx, timeout)
+func waitForStream(sigCtx, sysCtx context.Context, str startWaiter, appCfg *config.Config) (ready bool, err error) {
+	err = str.WaitForStart(sysCtx, appCfg.StartTimeout)
 	if err == nil {
 		return true, nil
 	}
@@ -406,7 +409,7 @@ func newTopics(
 		topics.WithDir(appCfg.WALDir),
 		topics.WithMaxTopics(appCfg.MaxTopics),
 		topics.WithMaxRecordSize(appCfg.WALMaxRecordSize),
-		topics.WithStartTimeout(startTimeout),
+		topics.WithStartTimeout(newTopicTimeout),
 		topics.WithRun(run),
 		topics.WithFail(fail),
 		topics.WithOpen(func(ctx context.Context, dir string) (*topics.Topic, error) {

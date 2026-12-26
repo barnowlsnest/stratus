@@ -143,7 +143,8 @@ memory you give the server.
   but does not scan the whole segment. Size `cache_size` to cover how far behind readers and tails
   can fall.
 - **Startup reads the newest `cache_size` records** of the WAL to warm the cache; with a
-  `cache_size` of 0 it reads the whole WAL.
+  `cache_size` of 0 it reads the whole WAL. A load that takes longer than `start_timeout` fails the
+  start, so raise it for a large cache or a slow disk.
 - **`ReadOffset`** sends at most `max_records` − 1 records per request, and its timeout must be
   between 61 ms and 24 h.
 - **`Delete` cannot empty the stream:** the record at `end_id` stays.
@@ -296,8 +297,8 @@ ln -s /mnt/fast/stratus/orders "$WAL_DIR/topics/6f7264657273"
 - **Slow:** each topic has its own WAL writer and fsync, so a slow disk slows the `Add`s, and the reads
   that miss the cache, of the topics on it only. Creating a topic touches only `wal_dir`'s disk, so
   lookups of other topics never wait for a slow one. At startup, opening a topic waits for its disk
-  without a limit; then every topic has 30 seconds to load its cache, all at the same time, and one
-  that does not fails startup.
+  without a limit; then all topics load their caches at the same time. Each gets at least
+  `start_timeout` (default 30 seconds), and one that takes longer than its limit fails startup.
 
 ### Add
 
@@ -468,6 +469,7 @@ Settings come from flags or environment variables of the same name (uppercased).
 | `log_level`               | `info`      | log level                                                                                                                    |
 | `dedup_window`            | `1m`        | how long a dedup key is remembered, including across a restart                                                               |
 | `shutdown_timeout`        | `30s`       | on SIGINT/SIGTERM, how long open RPCs may run before the server forces a stop; tails end at once with `UNAVAILABLE`          |
+| `start_timeout`           | `30s`       | how long startup waits for a topic to load its cache before it fails; raise it for a large `cache_size` or a slow disk       |
 | `cache_size`              | `4096`      | how many of the newest records are kept in memory                                                                            |
 | `subscriber_buffer`       | `1024`      | records the WAL follower can queue for the cache; keep it at or below `cache_size`                                           |
 | `wal_batch_size`          | `16`        | WAL records per fsync batch                                                                                                  |

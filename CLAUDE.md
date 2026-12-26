@@ -89,7 +89,9 @@ cannot be made, the directory is removed and only that `Add` fails (`INTERNAL`).
 start, the server shuts down, as on any stream's failure: `failure` in `stratus.go` keeps the first error and
 `run` returns it. `Server.Shutdown` calls `StopCreating`, which must not take `mu`. A creation may add its
 `Start` to the errgroup while `g.Wait` runs, because the shutdown goroutine in that group waits for handlers.
-`beforeCreate` is a test-only hook. `Topics.WaitForStart` gives each stream the start timeout.
+`beforeCreate` is a test-only hook. `Topics.WaitForStart` waits for the streams one after another,
+up to `start_timeout` (default 30s) for each; a stream `Add` creates has a fixed 30s (`newTopicTimeout`), because its
+creation holds `mu`.
 
 Panics: `newGRPCServer` chains `server.UnaryRecoveryInterceptor`/`StreamRecoveryInterceptor` first,
 before the auth interceptors, so a panic in any RPC fails only that RPC with `INTERNAL` and is logged

@@ -12,6 +12,9 @@ var (
 	// ErrInvalidShutdownTimeout rejects a shutdown_timeout of zero or less, which
 	// would force-stop every open RPC the moment shutdown starts.
 	ErrInvalidShutdownTimeout = errors.New("config: shutdown_timeout must be greater than zero")
+	// ErrInvalidStartTimeout rejects a start_timeout of zero or less, which would
+	// fail every start.
+	ErrInvalidStartTimeout = errors.New("config: start_timeout must be greater than zero")
 	// ErrInvalidMaxTopics rejects a negative max_topics; zero turns named topics off.
 	ErrInvalidMaxTopics = errors.New("config: max_topics must be zero or greater")
 )
@@ -46,6 +49,7 @@ type Config struct {
 	Host              string        `name:"host" default:"127.0.0.1" usage:"host to listen on"`
 	DedupWindow       time.Duration `name:"dedup_window" default:"1m" usage:"deduplication window"`
 	ShutdownTimeout   time.Duration `name:"shutdown_timeout" default:"30s" usage:"how long shutdown waits for open RPCs before forcing a stop"`
+	StartTimeout      time.Duration `name:"start_timeout" default:"30s" usage:"how long startup waits for a topic to load its cache"`
 	WALMaxSegmentSize int64         `name:"wal_max_segment_size" usage:"maximum wal segment size in bytes before rotation"`
 	MaxBatchReadSize  int           `name:"max_batch_read_size" default:"1024" usage:"maximum number of records in one ReadOffset message"`
 	MaxRangeRecords   int           `name:"max_range_records" default:"128" usage:"maximum number of records one ReadRange returns"`
@@ -84,6 +88,10 @@ func (c *Config) Validate() error {
 
 	if c.ShutdownTimeout <= 0 {
 		return ErrInvalidShutdownTimeout
+	}
+
+	if c.StartTimeout <= 0 {
+		return ErrInvalidStartTimeout
 	}
 
 	if c.MaxTopics < 0 {

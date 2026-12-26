@@ -11,6 +11,7 @@ import (
 	"sync"
 	"syscall"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/barnowlsnest/go-logslib/v2/pkg/logger"
@@ -27,6 +28,7 @@ import (
 	pb "github.com/barnowlsnest/stratus/api/grpc/stratus/v1"
 	"github.com/barnowlsnest/stratus/cmd/app/config"
 	"github.com/barnowlsnest/stratus/cmd/app/server"
+	"github.com/barnowlsnest/stratus/internal/storage"
 	"github.com/barnowlsnest/stratus/internal/stream"
 	"github.com/barnowlsnest/stratus/internal/topics"
 	stratusclient "github.com/barnowlsnest/stratus/pkg/stratusv1"
@@ -470,6 +472,59 @@ func (s *TopicsSuite) TestMaxTopicsDefault() {
 	cfg, err := config.Load()
 	s.Require().NoError(err)
 	s.Equal(64, cfg.MaxTopics)
+}
+
+// start_timeout is 30s unless set, and zero or less fails the start.
+func (s *TopicsSuite) TestStartTimeoutSetting() {
+	tests := []struct {
+		name        string
+		env         map[string]string
+		expected    time.Duration
+		expectedErr error
+	}{
+		{name: "unset", expected: 30 * time.Second},
+		{name: "set", env: map[string]string{"START_TIMEOUT": "10m"}, expected: 10 * time.Minute},
+		{name: "zero", env: map[string]string{"START_TIMEOUT": "0s"}, expectedErr: config.ErrInvalidStartTimeout},
+		{name: "negative", env: map[string]string{"START_TIMEOUT": "-1s"}, expectedErr: config.ErrInvalidStartTimeout},
+	}
+
+	for _, tc := range tests {
+		s.Run(tc.name, func() {
+			s.setRunConfig(map[string]string{"WAL_DIR": s.T().TempDir()})
+			s.setRunConfig(tc.env)
+
+			cfg, err := config.Load()
+			if tc.expectedErr != nil {
+				s.ErrorIs(err, tc.expectedErr)
+				return
+			}
+			s.Require().NoError(err)
+			s.Equal(tc.expected, cfg.StartTimeout)
+		})
+	}
+}
+
+// A topic an Add creates has 30s to start whatever start_timeout is: its
+// creation holds up the lookups of every topic.
+func (s *TopicsSuite) TestNewTopicIgnoresStartTimeout() {
+	dir := s.T().TempDir()
+	quiet := logger.New(logger.Config{Level: logger.FatalLevel, Format: logger.TextFormat, Output: io.Discard})
+
+	synctest.Test(s.T(), func(*testing.T) {
+		cfg := &config.Config{WALDir: dir, MaxTopics: 1, WALMaxRecordSize: 1 << 10, StartTimeout: time.Hour}
+		var failed error
+		// The stream is never started, so the creation waits its whole limit.
+		all, err := newTopics(cfg, quiet, func(err error) { failed = err }, func(string, *stream.Stream) {})
+		s.Require().NoError(err)
+		defer func() { s.NoError(all.Close()) }()
+
+		began := time.Now()
+		_, err = all.GetOrCreate(context.Background(), ordersTopic, []*storage.Record{{DedupKey: 1, Bytes: []byte("a")}})
+
+		s.ErrorIs(err, topics.ErrStopping)
+		s.ErrorIs(failed, context.DeadlineExceeded)
+		s.Equal(30*time.Second, time.Since(began))
+	})
 }
 
 // The first failure is the one run returns.
