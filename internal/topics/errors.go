@@ -15,5 +15,8 @@ var (
 	ErrBadDir = errors.New("topics: directory name is not a topic")
 	// ErrTooManyDirs means startup found more topics than the max topics.
 	ErrTooManyDirs = errors.New("topics: more topics on disk than max_topics")
-	ErrNilOption   = errors.New("topics: open, run and fail must be set")
+	// ErrSameDir means startup found a topic whose directory, through a link,
+	// is the WAL directory or another topic's.
+	ErrSameDir   = errors.New("topics: two topics in one directory")
+	ErrNilOption = errors.New("topics: open, run and fail must be set")
 )

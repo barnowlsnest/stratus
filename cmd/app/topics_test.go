@@ -349,16 +349,63 @@ func (s *TopicsSuite) TestRunRestart() {
 	}
 }
 
-// A topic that fails after startup shuts the whole server down, and run
-// returns its error, so the process exits non-zero.
+// linkOrders makes ordersTopic's directory in dir a link to target, as a topic
+// kept on another disk is.
+func (s *TopicsSuite) linkOrders(dir, target string) {
+	s.T().Helper()
+
+	s.Require().NoError(os.MkdirAll(filepath.Join(dir, "topics"), 0o750))
+	s.Require().NoError(os.Symlink(target, filepath.Join(dir, ordersDir)))
+}
+
+// A topic linked to a directory on another disk keeps its records there and
+// serves them again after a restart.
+func (s *TopicsSuite) TestRunTopicOnLinkedDir() {
+	ctx, cancel := context.WithTimeout(context.Background(), 4*stopWait)
+	defer cancel()
+	dir := s.T().TempDir()
+	other := filepath.Join(s.T().TempDir(), "orders")
+	s.Require().NoError(os.Mkdir(other, 0o750))
+	s.linkOrders(dir, other)
+	orders := stratusclient.WithTopic(ordersTopic)
+
+	for i, expected := range []stratusclient.Range{{Start: 1, End: 1}, {Start: 1, End: 2}} {
+		client, result := s.startRun(dir)
+		added, err := client.Add(ctx, inputs(uint64(i)+1), orders)
+		s.Require().NoError(err)
+		s.Equal(expected, added.StreamRecords)
+
+		s.Require().NoError(syscall.Kill(os.Getpid(), syscall.SIGTERM))
+		s.NoError(s.waitRun(result))
+	}
+
+	entries, err := os.ReadDir(other)
+	s.Require().NoError(err)
+	s.NotEmpty(entries, "the topic's WAL is in the linked directory")
+	info, err := os.Lstat(filepath.Join(dir, ordersDir))
+	s.Require().NoError(err)
+	s.Equal(os.ModeSymlink, info.Mode().Type())
+}
+
+// A topic that fails after startup, in WAL_DIR or on another disk, shuts the
+// whole server down, and run returns its error, so the process exits non-zero.
 func (s *TopicsSuite) TestRunFailsWithTopic() {
 	if os.Geteuid() == 0 {
 		s.T().Skip("root ignores directory permissions")
 	}
 
+	for _, linked := range []bool{false, true} {
+		s.Run("linked "+strconv.FormatBool(linked), func() { s.runFailsWithTopic(linked) })
+	}
+}
+
+func (s *TopicsSuite) runFailsWithTopic(linked bool) {
 	ctx, cancel := context.WithTimeout(context.Background(), 4*stopWait)
 	defer cancel()
 	dir := s.T().TempDir()
+	if linked {
+		s.linkOrders(dir, s.T().TempDir())
+	}
 	orders := stratusclient.WithTopic(ordersTopic)
 	client, result := s.startRun(dir)
 
@@ -369,6 +416,7 @@ func (s *TopicsSuite) TestRunFailsWithTopic() {
 
 	// Every segment holds one record, so the second append rolls and, with the
 	// directory write-only, breaks the WAL (see TestRunStreamOnBrokenWAL).
+	// Chmod follows a link to the directory it leads to.
 	topicDir := filepath.Join(dir, ordersDir)
 	s.Require().NoError(os.Chmod(topicDir, 0o300))
 	_, err = client.Add(ctx, inputs(2), orders)
@@ -387,13 +435,32 @@ func (s *TopicsSuite) TestRunFailsWithTopic() {
 	s.Equal(codes.Unavailable, status.Code(tail.Err()), tail.Err())
 }
 
-// run refuses to start over a directory that is no topic.
+// run refuses to start over a directory that is no topic, a topic linked to
+// WAL_DIR, which would open its WAL twice, or a link whose target is missing.
 func (s *TopicsSuite) TestRunRefusesBadDirectory() {
-	dir := s.T().TempDir()
-	s.Require().NoError(os.MkdirAll(filepath.Join(dir, "topics", "orders"), 0o750))
-	s.setRunConfig(map[string]string{"WAL_DIR": dir, "PORT": "0"})
+	tests := []struct {
+		name     string
+		setup    func(dir string)
+		expected error
+	}{
+		{name: "not a topic", expected: topics.ErrBadDir, setup: func(dir string) {
+			s.Require().NoError(os.MkdirAll(filepath.Join(dir, "topics", "orders"), 0o750))
+		}},
+		{name: "link to WAL_DIR", expected: topics.ErrSameDir, setup: func(dir string) { s.linkOrders(dir, dir) }},
+		{name: "missing link target", expected: os.ErrNotExist, setup: func(dir string) {
+			s.linkOrders(dir, filepath.Join(s.T().TempDir(), "unmounted"))
+		}},
+	}
 
-	s.ErrorIs(run(), topics.ErrBadDir)
+	for _, tc := range tests {
+		s.Run(tc.name, func() {
+			dir := s.T().TempDir()
+			tc.setup(dir)
+			s.setRunConfig(map[string]string{"WAL_DIR": dir, "PORT": "0"})
+
+			s.ErrorIs(run(), tc.expected)
+		})
+	}
 }
 
 // max_topics is 64 unless set.

@@ -1,6 +1,7 @@
 // Package topics keeps one stream per topic, each over a WAL directory of its
 // own. The topic "" is the WAL directory itself; every other topic is the
-// directory topics/<hex of name> in it.
+// directory topics/<hex of name> in it, or a link there to a directory on
+// another disk. No two topics may be one directory.
 package topics
 
 import (
@@ -284,7 +285,7 @@ func (t *Topics) make(ctx context.Context, name string) (topic *Topic, err error
 	}
 
 	// Mkdir, not MkdirAll: a directory already there was not made by this call,
-	// so it must not be removed.
+	// so it must not be removed. A new directory is no other topic's either.
 	dir := t.topicDir(name)
 	if err := os.Mkdir(dir, dirMode); err != nil {
 		return nil, err
@@ -349,7 +350,8 @@ func (t *Topics) topicDir(name string) string {
 }
 
 // namesOnDisk returns the topics that have a directory under topics/. Other
-// files in it are ignored.
+// files in it are ignored. A topic whose directory is the WAL directory or
+// another topic's is refused: one WAL opened twice loses records.
 func (t *Topics) namesOnDisk() ([]string, error) {
 	parent := filepath.Join(t.dir, topicsDir)
 	entries, err := os.ReadDir(parent)
@@ -360,9 +362,16 @@ func (t *Topics) namesOnDisk() ([]string, error) {
 		return nil, err
 	}
 
+	walDir, err := os.Stat(t.dir)
+	if err != nil {
+		return nil, err
+	}
+	dirs := map[string]fs.FileInfo{t.dir: walDir}
+
 	var names []string
 	for _, entry := range entries {
-		// Stat follows a link, so a topic may live on another disk.
+		// Stat follows a link, so a topic may live on another disk. A link
+		// whose target is missing fails, rather than the topic being left out.
 		path := filepath.Join(parent, entry.Name())
 		info, err := os.Stat(path)
 		if err != nil {
@@ -376,6 +385,10 @@ func (t *Topics) namesOnDisk() ([]string, error) {
 		if !ok {
 			return nil, fmt.Errorf("%w: %s", ErrBadDir, path)
 		}
+		if other, same := sameDir(dirs, info); same {
+			return nil, fmt.Errorf("%w: %s and %s", ErrSameDir, path, other)
+		}
+		dirs[path] = info
 		names = append(names, name)
 	}
 
@@ -384,6 +397,18 @@ func (t *Topics) namesOnDisk() ([]string, error) {
 	}
 
 	return names, nil
+}
+
+// sameDir returns the path in dirs that is the directory info is, whatever
+// links lead to either.
+func sameDir(dirs map[string]fs.FileInfo, info fs.FileInfo) (path string, ok bool) {
+	for path, other := range dirs {
+		if os.SameFile(info, other) {
+			return path, true
+		}
+	}
+
+	return "", false
 }
 
 // nameOfDir returns the topic whose directory is called dir. Encoding the name

@@ -36,11 +36,13 @@ func TestTopicsSuite(t *testing.T) {
 }
 
 // fixture is a Topics over real WALs. onOpen, when set, runs before each WAL
-// is opened and may fail it; start, when set, replaces how a stream is run.
+// is opened and may fail it; start, when set, replaces how a stream is run;
+// now, when set, gives the write clock of the storage in dir, nil for the default.
 type fixture struct {
 	*Topics
 	onOpen func(dir string) error
-	start  func(str *stream.Stream)
+	start  func(name string, str *stream.Stream)
+	now    func(dir string) func() time.Time
 	logMu  sync.Mutex
 	opened []string
 	failed []error
@@ -62,7 +64,12 @@ func (f *fixture) open(ctx context.Context, dir string) (*Topic, error) {
 		return nil, err
 	}
 
-	st, err := storage.New(ctx, storage.WithWAL(w), storage.WithDir(dir), storage.WithDeduplicator(dedup.New(time.Hour)))
+	opts := []storage.Option{storage.WithWAL(w), storage.WithDir(dir), storage.WithDeduplicator(dedup.New(time.Hour))}
+	if f.now != nil {
+		opts = append(opts, storage.WithClock(f.now(dir)))
+	}
+
+	st, err := storage.New(ctx, opts...)
 	if err != nil {
 		return nil, errors.Join(err, w.Close())
 	}
@@ -101,9 +108,9 @@ func (s *TopicsSuite) newFixture(dir string, opts ...Option) (f *fixture, stop f
 		WithMaxRecordSize(1 << 20),
 		WithStartTimeout(testWait),
 		WithOpen(f.open),
-		WithRun(func(_ string, str *stream.Stream) {
+		WithRun(func(name string, str *stream.Stream) {
 			if f.start != nil {
-				f.start(str)
+				f.start(name, str)
 				return
 			}
 			wg.Go(func() { _ = str.Start(context.Background()) })
@@ -398,16 +405,16 @@ func (s *TopicsSuite) TestCreateKeepsForeignDirectory() {
 func (s *TopicsSuite) TestStreamDoesNotStart() {
 	tests := []struct {
 		name     string
-		start    func(str *stream.Stream)
+		start    func(name string, str *stream.Stream)
 		timeout  time.Duration
 		expected error
 	}{
-		{name: "start fails", timeout: testWait, expected: stream.ErrStopped, start: func(str *stream.Stream) {
+		{name: "start fails", timeout: testWait, expected: stream.ErrStopped, start: func(_ string, str *stream.Stream) {
 			ctx, cancel := context.WithCancel(context.Background())
 			cancel()
 			_ = str.Start(ctx)
 		}},
-		{name: "start timeout", timeout: time.Millisecond, expected: context.DeadlineExceeded, start: func(*stream.Stream) {}},
+		{name: "start timeout", timeout: time.Millisecond, expected: context.DeadlineExceeded, start: func(string, *stream.Stream) {}},
 	}
 
 	for _, tc := range tests {
@@ -501,6 +508,142 @@ func (s *TopicsSuite) TestOpenAllFilesAndLinks() {
 	s.Len(f.opens(), 2)
 	_, err := f.Get(orders)
 	s.NoError(err)
+}
+
+// A link that makes two topics one directory opens nothing: the same WAL
+// opened twice gives out the same IDs twice and loses records.
+func (s *TopicsSuite) TestOpenAllRefusesSameDir() {
+	tests := []struct {
+		name  string
+		links func(dir string) map[string]string
+	}{
+		{name: "link to the WAL directory", links: func(dir string) map[string]string {
+			return map[string]string{orders: dir}
+		}},
+		{name: "link to another topic", links: func(dir string) map[string]string {
+			s.Require().NoError(os.MkdirAll(topicPath(dir, "a"), 0o750))
+			return map[string]string{orders: topicPath(dir, "a")}
+		}},
+		{name: "two links to one directory", links: func(string) map[string]string {
+			other := s.T().TempDir()
+			return map[string]string{"a": other, orders: other}
+		}},
+	}
+
+	for _, tc := range tests {
+		s.Run(tc.name, func() {
+			dir := s.T().TempDir()
+			s.Require().NoError(os.MkdirAll(filepath.Join(dir, "topics"), 0o750))
+			for name, target := range tc.links(dir) {
+				s.Require().NoError(os.Symlink(target, topicPath(dir, name)))
+			}
+
+			f, _ := s.newFixture(dir)
+			s.ErrorIs(f.OpenAll(context.Background()), ErrSameDir)
+			s.Empty(f.opens())
+		})
+	}
+}
+
+// A link to a missing directory, such as one on a disk that is not mounted,
+// opens nothing rather than leaving the topic out or making it empty.
+func (s *TopicsSuite) TestOpenAllMissingLinkTarget() {
+	dir := s.T().TempDir()
+	s.Require().NoError(os.Mkdir(filepath.Join(dir, "topics"), 0o750))
+	missing := filepath.Join(s.T().TempDir(), "unmounted", "orders")
+	s.Require().NoError(os.Symlink(missing, topicPath(dir, orders)))
+
+	f, _ := s.newFixture(dir)
+	err := f.OpenAll(context.Background())
+	s.ErrorIs(err, os.ErrNotExist)
+	s.ErrorContains(err, topicPath(dir, orders))
+	s.Empty(f.opens())
+	s.NoDirExists(missing)
+}
+
+// At startup a topic that does not load its cache in time, such as one on a
+// slow disk, fails WaitForStart with its name; the others start.
+func (s *TopicsSuite) TestSlowStart() {
+	dir := s.T().TempDir()
+	s.Require().NoError(os.MkdirAll(topicPath(dir, orders), 0o750))
+	f, _ := s.newFixture(dir)
+	f.start = func(name string, str *stream.Stream) {
+		if name != orders {
+			go func() { _ = str.Start(context.Background()) }()
+		}
+	}
+	s.Require().NoError(f.OpenAll(context.Background()))
+	f.RunAll()
+
+	err := f.WaitForStart(context.Background(), 50*time.Millisecond)
+	s.ErrorIs(err, context.DeadlineExceeded)
+	s.ErrorContains(err, `"orders"`)
+
+	str, err := f.Get(Default)
+	s.Require().NoError(err)
+	s.NoError(str.WaitForStart(context.Background(), testWait))
+}
+
+// A slow disk holds up only the topics on it: while one topic's WAL writer is
+// stuck, the others take records and a new topic is created.
+func (s *TopicsSuite) TestSlowTopicDelaysOnlyItself() {
+	ctx := context.Background()
+	dir := s.T().TempDir()
+	s.Require().NoError(os.MkdirAll(topicPath(dir, orders), 0o750))
+
+	stuck, release := make(chan struct{}, 1), make(chan struct{})
+	f, _ := s.newFixture(dir)
+	// Registered after the fixture's, so it runs before the stop.
+	var once sync.Once
+	unstick := func() { once.Do(func() { close(release) }) }
+	s.T().Cleanup(unstick)
+	f.now = func(topicDir string) func() time.Time {
+		if topicDir != topicPath(dir, orders) {
+			return nil
+		}
+
+		return func() time.Time {
+			select {
+			case stuck <- struct{}{}:
+			default:
+			}
+			<-release
+
+			return time.Now()
+		}
+	}
+	s.Require().NoError(f.OpenAll(ctx))
+	f.RunAll()
+	s.Require().NoError(f.WaitForStart(ctx, testWait))
+
+	slow, err := f.Get(orders)
+	s.Require().NoError(err)
+	added := make(chan error, 1)
+	go func() {
+		_, err := slow.Add(ctx, oneRecord())
+		added <- err
+	}()
+	select {
+	case <-stuck:
+	case <-time.After(testWait):
+		s.FailNow("the slow topic's write did not start")
+	}
+
+	for _, name := range []string{Default, "other"} {
+		str, err := f.GetOrCreate(ctx, name, oneRecord())
+		s.Require().NoError(err)
+		_, err = str.Add(ctx, oneRecord())
+		s.Require().NoError(err, name)
+	}
+	s.Empty(added, "the slow topic's Add returned while its disk was stuck")
+
+	unstick()
+	select {
+	case err := <-added:
+		s.NoError(err)
+	case <-time.After(testWait):
+		s.Fail("the slow topic's Add did not return")
+	}
 }
 
 func (s *TopicsSuite) TestNameOfDir() {
