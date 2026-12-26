@@ -76,7 +76,10 @@ stream is started, and returns at once when `Start` returns. Startup waits on `W
 serving, so the cache is warm before the first RPC.
 
 Topics: `topics.Topics` maps a name to its own `*stream.Stream`; everything below it knows nothing of
-topics. The topic `""` is `WAL_DIR` itself, any other is `WAL_DIR/topics/<lower-case hex of name>`. Only
+topics. The topic `""` is `WAL_DIR` itself, any other is `WAL_DIR/topics/<lower-case hex of name>`, which
+may be a link to a directory on another disk (README "Topics on other disks"). At startup `namesOnDisk`
+refuses with `ErrSameDir` a topic that `os.SameFile` finds is `WAL_DIR` or another topic's directory (one WAL
+opened twice loses records), and a link whose target is missing fails startup. Only
 `Add` creates one (`GetOrCreate`), holding `mu` from the directory to `WaitForStart`, so lookups wait for a
 creation and two `Add`s create a topic once. A creation ignores its caller's cancellation, and fsyncs
 `topics/` and `WAL_DIR`, because the WAL syncs only its own directory. `storage.CheckRecords` first refuses

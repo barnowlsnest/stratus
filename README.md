@@ -256,6 +256,7 @@ send, is the default stream in `wal_dir`.
 - **On disk** a topic is `wal_dir/topics/<hex of its name>`. All of them are opened at startup, which
   fails if a directory there is not the lower-case hex of a name, or if there are more than
   `max_topics`. Files there are ignored. To delete a topic, stop the server and remove its directory.
+  A topic may be kept on [another disk](#topics-on-other-disks).
 - **Failure:** a topic whose live feed or WAL fails shuts the whole server down, as the default
   stream does.
 - **Cost:** each topic holds up to `cache_size` records in memory, its own open files and its own
@@ -263,6 +264,40 @@ send, is the default stream in `wal_dir`.
 
 In the Go client pass `stratusv1.WithTopic("orders")` to any call; in the CLI, `--topic orders`. The
 TUI shows only the default stream.
+
+#### Topics on other disks
+
+To keep a topic on another disk, make `wal_dir/topics/<hex of its name>` a symbolic link to a directory
+there, while the server is stopped; it opens the topic through the link at startup. An `Add` always
+creates a topic in `wal_dir/topics`, on `wal_dir`'s disk. To move a topic, stop the server, move its
+directory to the other disk, link it and start again:
+
+```sh
+mv "$WAL_DIR/topics/6f7264657273" /mnt/fast/stratus/orders   # the topic "orders"
+ln -s /mnt/fast/stratus/orders "$WAL_DIR/topics/6f7264657273"
+```
+
+- **One directory per topic:** startup fails with `topics: two topics in one directory` if a link
+  leads to `wal_dir`, to another topic's directory, or to the same directory as another link. One WAL
+  opened under two names would give out the same IDs twice and lose records at the next restart.
+  Nothing stops two servers from opening one directory, so never share a topic's directory between them.
+- **Link to a directory on the disk, not to its mount point.** If the disk is not mounted, the link's
+  target is then missing; a disk mounted straight at `topics/<hex>` leaves an empty directory instead,
+  and the topic would start empty on the wrong disk.
+- **Remote disks:** only block storage mounted as a local file system, such as iSCSI or a cloud
+  block volume. The WAL relies on fsync of files and directories and on atomic rename, which network
+  file systems (NFS, SMB, FUSE mounts of object storage) do not all guarantee. The server does not
+  check the file system, so on one of those a power loss can lose records it confirmed.
+- **Missing at startup:** a link whose target is missing fails startup, naming the link. The server
+  neither leaves the topic out nor makes it again empty. To start without the topic, remove the link;
+  its records stay on the other disk.
+- **Failing while running:** as for any topic, a WAL error that breaks it shuts the whole server down
+  and the process exits non-zero. If the disk is still missing, the next start fails as above.
+- **Slow:** each topic has its own WAL writer and fsync, so a slow disk slows the `Add`s, and the reads
+  that miss the cache, of the topics on it only. Creating a topic touches only `wal_dir`'s disk, so
+  lookups of other topics never wait for a slow one. At startup, opening a topic waits for its disk
+  without a limit; then every topic has 30 seconds to load its cache, all at the same time, and one
+  that does not fails startup.
 
 ### Add
 
