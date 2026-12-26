@@ -6,6 +6,7 @@ import (
 	"net"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/barnowlsnest/go-logslib/v2/pkg/logger"
@@ -18,6 +19,7 @@ import (
 	"google.golang.org/protobuf/types/known/durationpb"
 
 	stratusv1 "github.com/barnowlsnest/stratus/api/grpc/stratus/v1"
+	"github.com/barnowlsnest/stratus/cmd/app/config"
 	"github.com/barnowlsnest/stratus/cmd/app/server"
 	"github.com/barnowlsnest/stratus/internal/storage"
 	"github.com/barnowlsnest/stratus/internal/stream"
@@ -386,9 +388,11 @@ func (s *StopSuite) TestRunStreamCancelsOnFailure() {
 }
 
 // waitStub is a startWaiter. When ready, WaitForStart returns nil at once;
-// otherwise it waits like the real one until ctx ends or timeout passes.
+// otherwise it waits like the real one until load has passed (never, when it
+// is zero), ctx ends or timeout passes.
 type waitStub struct {
 	ready bool
+	load  time.Duration
 }
 
 func (w waitStub) WaitForStart(ctx context.Context, timeout time.Duration) error {
@@ -398,9 +402,18 @@ func (w waitStub) WaitForStart(ctx context.Context, timeout time.Duration) error
 
 	tCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	<-tCtx.Done()
 
-	return tCtx.Err()
+	var loaded <-chan time.Time
+	if w.load > 0 {
+		loaded = time.After(w.load)
+	}
+
+	select {
+	case <-loaded:
+		return nil
+	case <-tCtx.Done():
+		return tCtx.Err()
+	}
 }
 
 type StartSuite struct {
@@ -448,7 +461,8 @@ func (s *StartSuite) TestWaitForStream() {
 				sigCancel(errSignal)
 			}
 
-			actualReady, actualErr := waitForStream(sigCtx, sysCtx, waitStub{ready: tc.ready}, 50*time.Millisecond)
+			actualReady, actualErr := waitForStream(sigCtx, sysCtx, waitStub{ready: tc.ready},
+				&config.Config{StartTimeout: 50 * time.Millisecond})
 
 			s.Equal(tc.expectedReady, actualReady)
 			if tc.expectedErr == nil {
@@ -456,6 +470,38 @@ func (s *StartSuite) TestWaitForStream() {
 			} else {
 				s.ErrorIs(actualErr, tc.expectedErr)
 			}
+		})
+	}
+}
+
+// start_timeout is the limit on a cache load: one longer than the default 30s
+// starts under a higher limit, and one past the limit fails when it is reached.
+func (s *StartSuite) TestStartTimeout() {
+	const limit = time.Minute
+
+	testCases := []struct {
+		name          string
+		load          time.Duration
+		expectedReady bool
+		expectedErr   error
+		expectedWait  time.Duration
+	}{
+		{name: "load outlasts the default", load: 31 * time.Second, expectedReady: true, expectedWait: 31 * time.Second},
+		{name: "load outlasts the limit", load: 2 * limit, expectedErr: context.DeadlineExceeded, expectedWait: limit},
+	}
+
+	for _, tc := range testCases {
+		s.Run(tc.name, func() {
+			synctest.Test(s.T(), func(*testing.T) {
+				ctx := context.Background()
+				began := time.Now()
+
+				actualReady, actualErr := waitForStream(ctx, ctx, waitStub{load: tc.load}, &config.Config{StartTimeout: limit})
+
+				s.Equal(tc.expectedReady, actualReady)
+				s.ErrorIs(actualErr, tc.expectedErr)
+				s.Equal(tc.expectedWait, time.Since(began))
+			})
 		})
 	}
 }

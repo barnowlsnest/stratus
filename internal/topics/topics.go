@@ -94,7 +94,8 @@ func WithMaxRecordSize(size int) Option {
 	}
 }
 
-// WithStartTimeout sets how long a stream may take to start.
+// WithStartTimeout sets how long the stream of a topic an Add creates may take
+// to start. WaitForStart has its own timeout.
 func WithStartTimeout(timeout time.Duration) Option {
 	return func(t *Topics) {
 		t.startTimeout = timeout
