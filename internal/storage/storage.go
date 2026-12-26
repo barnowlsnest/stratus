@@ -178,6 +178,26 @@ func (r *Record) validate() error {
 	}
 }
 
+// CheckRecords returns the error Write would refuse records with, without
+// writing them, on a WAL whose max record size is maxRecordSize.
+func CheckRecords(records []*Record, maxRecordSize int) error {
+	if len(records) == 0 {
+		return ErrEmptyRecord
+	}
+
+	for _, record := range records {
+		if err := record.validate(); err != nil {
+			return err
+		}
+
+		if walRecordOverhead+headerSize+len(record.Bytes) > maxRecordSize {
+			return wal.ErrRecordTooLarge
+		}
+	}
+
+	return nil
+}
+
 // ClampRange resolves zero sentinels (from == first, to == last) and clamps an
 // overlapping range to [first, last]. Callers pass first/last from cached
 // atomics (or a one-shot WAL read) so hot paths like GetBatch do not take the

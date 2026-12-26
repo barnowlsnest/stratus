@@ -9,13 +9,16 @@ import (
 )
 
 func NewReconcileCache(client *stratusv1.Client) *cobra.Command {
-	return &cobra.Command{
+	reconcileCmd := &cobra.Command{
 		Use:     "reconcile",
 		Short:   "Reconcile the cache with the stream",
 		Aliases: []string{"re", "rec"},
 		Args:    cobra.NoArgs,
 		RunE:    runReconcileFunc(client),
 	}
+	addTopicFlag(reconcileCmd)
+
+	return reconcileCmd
 }
 
 func runReconcileFunc(client *stratusv1.Client) func(cmd *cobra.Command, args []string) error {
@@ -25,7 +28,12 @@ func runReconcileFunc(client *stratusv1.Client) func(cmd *cobra.Command, args []
 			return err
 		}
 
-		res, err := client.ReconcileCache(ctx)
+		topic, err := topicOption(cmd)
+		if err != nil {
+			return err
+		}
+
+		res, err := client.ReconcileCache(ctx, topic)
 		if err != nil {
 			return err
 		}

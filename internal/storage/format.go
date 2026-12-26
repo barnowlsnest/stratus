@@ -25,6 +25,10 @@ const (
 	writtenAtOffset      = keyOffset + 8
 	headerSize           = writtenAtOffset + 8
 
+	// walRecordOverhead is what the WAL adds to each record on disk and counts
+	// towards its max record size: length, checksum and ID.
+	walRecordOverhead = 16
+
 	// formatFile in the WAL directory holds the last ID written without a
 	// header. The WAL lists only its *.wal segment files, so it ignores it.
 	formatFile = "stratus.format"

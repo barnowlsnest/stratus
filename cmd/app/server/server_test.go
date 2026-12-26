@@ -136,7 +136,7 @@ func (s *ServerSuite) startServing(
 	if wrap != nil {
 		served = wrap(str)
 	}
-	stratusv1api.RegisterStreamServiceServer(srv, New(served))
+	stratusv1api.RegisterStreamServiceServer(srv, New(oneTopic{served}))
 	wg.Go(func() { _ = srv.Serve(lis) })
 
 	client, err := stratusv1.Dial("passthrough:///bufnet", stratusv1.WithInsecure(),
@@ -258,7 +258,7 @@ func (s *ServerSuite) TestReadOffsetMessagesFitPooledBuffer() {
 
 	sender := &sizeSender{}
 	req := &stratusv1api.ReadOffsetRequest{StartId: 1, MaxRecords: total + 1, Timeout: durationpb.New(readOffsetWait)}
-	s.Require().NoError(New(str).ReadOffset(req, sender))
+	s.Require().NoError(New(oneTopic{str}).ReadOffset(req, sender))
 
 	s.Equal(total, sender.records)
 	s.Greater(len(sender.sizes), 1)
@@ -300,7 +300,7 @@ func (c *countingSender) Send(*stratusv1api.ReadResponse) error {
 // A tail that always has records to read still stops at its timeout. It used
 // to check the timeout only while waiting, which such a tail never does.
 func (s *ServerSuite) TestReadOffsetStopsAtTimeoutWhileBusy() {
-	srv := New(busyStream{})
+	srv := New(oneTopic{busyStream{}})
 	sender := &countingSender{}
 	req := &stratusv1api.ReadOffsetRequest{
 		StartId:    1,
@@ -413,7 +413,7 @@ func (s *ServerSuite) TestReadOffsetEndsOnShutdown() {
 				str = busyStream{}
 			}
 
-			srv := New(str)
+			srv := New(oneTopic{str})
 			switch tc.shutdown {
 			case shutdownBefore:
 				srv.Shutdown()
@@ -449,7 +449,7 @@ func (s *ServerSuite) TestReadOffsetEndsOnShutdown() {
 // called finish normally.
 func (s *ServerSuite) TestUnaryWorksAfterShutdown() {
 	str, _ := s.startServer()
-	srv := New(str)
+	srv := New(oneTopic{str})
 	srv.Shutdown()
 
 	res, err := srv.Add(context.Background(), &stratusv1api.AddRequest{
@@ -464,7 +464,7 @@ func (s *ServerSuite) TestUnaryWorksAfterShutdown() {
 }
 
 func (s *ServerSuite) TestShutdownTwice() {
-	srv := New(&idleStream{})
+	srv := New(oneTopic{&idleStream{}})
 	s.NotPanics(func() {
 		srv.Shutdown()
 		srv.Shutdown()
@@ -569,3 +569,16 @@ func (s *ServerSuite) TestGetStreamInfoMaxRangeRecords() {
 		})
 	}
 }
+
+// oneTopic is a Topics where every topic is str.
+type oneTopic struct {
+	str Stream
+}
+
+func (t oneTopic) Get(string) (Stream, error) { return t.str, nil }
+
+func (t oneTopic) GetOrCreate(context.Context, string, []*storage.Record) (Stream, error) {
+	return t.str, nil
+}
+
+func (oneTopic) StopCreating() {}

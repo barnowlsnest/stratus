@@ -14,7 +14,6 @@ import (
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 	"google.golang.org/grpc/test/bufconn"
-	"google.golang.org/protobuf/types/known/emptypb"
 
 	stratusv1 "github.com/barnowlsnest/stratus/api/grpc/stratus/v1"
 	"github.com/barnowlsnest/stratus/cmd/app/config"
@@ -76,7 +75,7 @@ func (s *GRPCServerSuite) TestRecoversPanics() {
 				ctx = metadata.AppendToOutgoingContext(ctx, "authorization", "Bearer "+tc.sent)
 			}
 
-			_, err := client.GetStreamInfo(ctx, &emptypb.Empty{})
+			_, err := client.GetStreamInfo(ctx, &stratusv1.GetStreamInfoRequest{})
 			s.Equal(tc.expectedCode, status.Code(err))
 
 			tail, err := client.ReadOffset(ctx, &stratusv1.ReadOffsetRequest{StartId: 1, MaxRecords: 10})
@@ -195,7 +194,7 @@ func (s *GRPCServerSuite) serveConn(cfg *config.Config, str server.Stream, opts 
 	quiet := logger.New(logger.Config{Level: logger.FatalLevel, Format: logger.TextFormat, Output: io.Discard})
 	grpcServer, err := newGRPCServer(cfg, quiet)
 	s.Require().NoError(err)
-	stratusv1.RegisterStreamServiceServer(grpcServer, server.New(str))
+	stratusv1.RegisterStreamServiceServer(grpcServer, server.New(oneTopic{str}))
 
 	lis := bufconn.Listen(1 << 20)
 	served := make(chan struct{})

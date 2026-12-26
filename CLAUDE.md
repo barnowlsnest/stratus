@@ -34,17 +34,19 @@ flag and an uppercased env var (`--dedup_window` / `DEDUP_WINDOW`); `auth_token`
 
 ## Architecture
 
-A single gRPC service (`stratus.v1.StreamService`) over an append-only WAL, layered strictly:
+A single gRPC service (`stratus.v1.StreamService`) over one append-only WAL per topic, layered strictly:
 
 ```
 cmd/app/server   gRPC handlers: proto <-> internal types, timeout clamping, error -> status code
+internal/topics  topic name -> its own stream; creation, startup scan, limit
 internal/stream  ring cache + WAL orchestration, live-tail fan-out (the `Stream` the server sees)
 internal/storage WAL wrapper: range validation/clamping, dedup on write, follower subscriptions
 internal/dedup   time-windowed dedup-key set
 ```
 
-`cmd/app/stratus.go` wires them bottom-up (wal → storage+dedup → stream+ring → grpc server) and runs
-three errgroup goroutines: signal handling, `stream.Start`, and `grpc.Serve`. On a signal, `stopServing`
+`cmd/app/stratus.go` wires them bottom-up (`openTopic`: wal → storage+dedup → stream+ring, once per
+topic; then topics → grpc server) and runs in an errgroup: signal handling, one `stream.Start` per topic,
+and `grpc.Serve`. On a signal, `stopServing`
 calls `Server.Shutdown`, which ends every `ReadOffset` tail with `UNAVAILABLE` (`server.ErrShuttingDown`),
 then `GracefulStop` for unary RPCs, forced to `Stop` after `shutdown_timeout` (default 30s), which still waits for handlers to return
 (each returns once canceled). Only then does
@@ -72,6 +74,19 @@ cache load cut short), `ErrFeedStopped` (failed), or the cache-loading error. A 
 return; it changes no state, so any number can run at once. `WaitForStart` returns nil only while the
 stream is started, and returns at once when `Start` returns. Startup waits on `WaitForStart` before
 serving, so the cache is warm before the first RPC.
+
+Topics: `topics.Topics` maps a name to its own `*stream.Stream`; everything below it knows nothing of
+topics. The topic `""` is `WAL_DIR` itself, any other is `WAL_DIR/topics/<lower-case hex of name>`. Only
+`Add` creates one (`GetOrCreate`), holding `mu` from the directory to `WaitForStart`, so lookups wait for a
+creation and two `Add`s create a topic once. A creation ignores its caller's cancellation, and fsyncs
+`topics/` and `WAL_DIR`, because the WAL syncs only its own directory. `storage.CheckRecords` first refuses
+what `Storage.Write` would, so an invalid `Add` creates nothing; it repeats the WAL's size check, framing
+included (`walRecordOverhead`), and `TestCheckRecordsMatchesWrite` compares the two. If the directory or WAL
+cannot be made, the directory is removed and only that `Add` fails (`INTERNAL`). If the new stream does not
+start, the server shuts down, as on any stream's failure: `failure` in `stratus.go` keeps the first error and
+`run` returns it. `Server.Shutdown` calls `StopCreating`, which must not take `mu`. A creation may add its
+`Start` to the errgroup while `g.Wait` runs, because the shutdown goroutine in that group waits for handlers.
+`beforeCreate` is a test-only hook. `Topics.WaitForStart` gives each stream the start timeout.
 
 Panics: `newGRPCServer` chains `server.UnaryRecoveryInterceptor`/`StreamRecoveryInterceptor` first,
 before the auth interceptors, so a panic in any RPC fails only that RPC with `INTERNAL` and is logged
@@ -118,7 +133,8 @@ Boundary rules, so they stay in one place:
   `internalError` in the recovery interceptors instead. An error `toStatus` does not know becomes
   `INTERNAL` with only the text `internal error` (`internalError`, whose `Error()` is that text too,
   so wrapping cannot leak the cause); the recovery interceptors log the cause.
-- The `Server` depends on a local `Stream` interface, not on `*stream.Stream`.
+- The `Server` depends on local `Topics` and `Stream` interfaces, not on `*topics.Topics` or `*stream.Stream`
+  (`serverTopics` in `stratus.go` adapts the former).
 - Dedup keys are remembered only through the `wal.AppendHook` that `Storage.Write` passes to
   `AppendBatchWithHook`: checked on the WAL writer goroutine after the whole batch is validated, and
   forgotten on `Abort`, so a failed or cancelled `Add` can be retried with the same keys.

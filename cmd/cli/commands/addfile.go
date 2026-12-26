@@ -87,6 +87,7 @@ func NewAddFile(client *stratusv1.Client) (*cobra.Command, error) {
 		Args:    cobra.NoArgs,
 		RunE:    runAddFileFunc(client),
 	}
+	addTopicFlag(addFileCmd)
 
 	addFileCmd.Flags().StringP(flagInputFile, "f", "", "file to read data from")
 	if err := addFileCmd.MarkFlagRequired(flagInputFile); err != nil {
@@ -104,6 +105,11 @@ func runAddFileFunc(client *stratusv1.Client) func(cmd *cobra.Command, args []st
 	return func(cmd *cobra.Command, args []string) error {
 		ctx := cmd.Context()
 		if err := ctx.Err(); err != nil {
+			return err
+		}
+
+		topic, err := topicOption(cmd)
+		if err != nil {
 			return err
 		}
 
@@ -147,7 +153,7 @@ func runAddFileFunc(client *stratusv1.Client) func(cmd *cobra.Command, args []st
 			return fmt.Errorf("unsupported file format: %s", ext)
 		}
 
-		res, err := client.Add(ctx, toInputRecords(input))
+		res, err := client.Add(ctx, toInputRecords(input), topic)
 		if err != nil {
 			return err
 		}

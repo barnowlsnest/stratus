@@ -111,7 +111,7 @@ func (s *AuthSuite) TestClientTokenEndToEnd() {
 		grpc.UnaryInterceptor(UnaryAuthInterceptor(testToken)),
 		grpc.StreamInterceptor(StreamAuthInterceptor(testToken)),
 	)
-	stratusv1api.RegisterStreamServiceServer(srv, New(fakeStream{}))
+	stratusv1api.RegisterStreamServiceServer(srv, New(oneTopic{fakeStream{}}))
 	go func() { _ = srv.Serve(lis) }()
 	s.T().Cleanup(srv.Stop)
 

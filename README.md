@@ -12,7 +12,7 @@ and read back by ID — either as a bounded range or as a live tail that blocks 
 arrive. A cache of the newest records in front of the WAL serves recent reads without touching the
 filesystem.
 
-<img src="assets/architecture.svg" alt="Stratus architecture: clients call the stratus process over gRPC; inside it, cmd/app/server with its recovery and auth interceptors, internal/stream, internal/storage with internal/dedup, and go-wallib writing segments to WAL_DIR; internal/recovery, used by the server, stream and storage, turns a recovered panic into an error and its stack" width="720">
+<img src="assets/architecture.svg" alt="Stratus architecture: clients call the stratus process over gRPC; inside it, cmd/app/server with its recovery and auth interceptors, internal/topics, and one set per topic of internal/stream, internal/storage with internal/dedup, and go-wallib writing segments to the topic's directory in WAL_DIR; internal/recovery, used by the server, stream and storage, turns a recovered panic into an error and its stack" width="720">
 
 ## Install
 
@@ -84,7 +84,7 @@ The cache is a ring: it holds the newest `cache_size` records, and each new one 
 Reads never change what it holds and share its lock, so a reader far behind can neither push out the
 records the tails read nor make the tails wait.
 
-<img src="assets/internals.svg" alt="Record flow: Add goes through dedup to the WAL and returns once a follower has fed its records into the cache; the follower fires notify(), which wakes ReadOffset tails; ReadRange is served from the cache, and from the first miss the rest of the range is read from the WAL in one pass; ReconcileCache clears the cache and reloads the newest cache_size records from the WAL" width="720">
+<img src="assets/internals.svg" alt="Record flow with two topics, the default one and orders, each with its own cache, WAL and record IDs: an Add goes through its topic's entry in internal/topics and the dedup check to that topic's WAL, and returns once a follower has fed its records into the topic's cache; the follower fires notify(), which wakes only that topic's ReadOffset tails, so an Add to the default topic leaves the tail on orders waiting; ReadRange is served from the topic's cache, and from the first miss the rest of the range is read from its WAL in one pass; ReconcileCache clears the topic's cache and reloads the newest cache_size records from its WAL" width="720">
 
 ## Performance
 
@@ -168,8 +168,10 @@ Server side:
 
 - **More cores help reads and tail fan-out.** Writes all go through one WAL writer and fsync, so
   extra cores don't raise single-record write throughput; batching does.
-- **To go beyond one server**, run one stratus server per stream or partition and route keys to them
-  on the client side. There are no built-in replicas.
+- **Separate streams on one server** are [topics](#topics). Each has its own WAL and fsync, so
+  writes spread over many topics are not batched together.
+- **To go beyond one server**, run one stratus server per partition and route keys to them on the
+  client side. There are no built-in replicas.
 
 An index inside each WAL segment, for reads outside the cache, would raise these ceilings.
 
@@ -237,6 +239,30 @@ The service is `stratus.v1.StreamService`, defined in [`proto/stratus/v1/stratus
 | `Delete`         | unary         | Drop records before `end_id`; the record at `end_id` stays.     |
 | `ReconcileCache` | unary         | Rebuild the in-memory cache from the WAL.                       |
 | `GetStreamInfo`  | unary         | Report the current range, record counts and `ReadRange` limit.  |
+
+### Topics
+
+A topic is a separate stream in the same server, with its own WAL, record IDs (from 1), dedup keys,
+cache, tails and `Delete`. Every request has a `topic`; an empty one, as clients from before topics
+send, is the default stream in `wal_dir`.
+
+- **Creating:** the first `Add` to a topic creates it. An `Add` whose records are invalid creates
+  nothing. If the topic's directory or WAL cannot be made, that `Add` fails with `INTERNAL`, leaves
+  no directory behind, and the next `Add` tries again.
+- **Unknown topic:** every other RPC returns `NOT_FOUND` and creates nothing.
+- **Names** are at most 127 bytes; a longer one is `INVALID_ARGUMENT`.
+- **Limit:** `max_topics` (default 64) caps the topics besides the default one. An `Add` that would
+  create one more is `RESOURCE_EXHAUSTED`. `0` turns named topics off.
+- **On disk** a topic is `wal_dir/topics/<hex of its name>`. All of them are opened at startup, which
+  fails if a directory there is not the lower-case hex of a name, or if there are more than
+  `max_topics`. Files there are ignored. To delete a topic, stop the server and remove its directory.
+- **Failure:** a topic whose live feed or WAL fails shuts the whole server down, as the default
+  stream does.
+- **Cost:** each topic holds up to `cache_size` records in memory, its own open files and its own
+  goroutines.
+
+In the Go client pass `stratusv1.WithTopic("orders")` to any call; in the CLI, `--topic orders`. The
+TUI shows only the default stream.
 
 ### Add
 
@@ -307,10 +333,11 @@ Returns the stream `range`, `cached_records` (records currently in the cache), `
 
 | Code                             | Cause                                                                        |
 |----------------------------------|------------------------------------------------------------------------------|
-| `INVALID_ARGUMENT`               | empty batch, empty record or dedup key, a record over `wal_max_record_size`, `max_records` of 0, timeout over 24h, `ReadRange` with a `0` start or end ID or more than `max_range_records` records |
+| `NOT_FOUND`                      | a topic that does not exist, on any RPC but `Add`                            |
+| `INVALID_ARGUMENT`               | topic name over 127 bytes, empty batch, empty record or dedup key, a record over `wal_max_record_size`, `max_records` of 0, timeout over 24h, `ReadRange` with a `0` start or end ID or more than `max_range_records` records |
 | `OUT_OF_RANGE`                   | requested range lies outside the stream window                               |
 | `ALREADY_EXISTS`                 | every record in the batch was a duplicate                                    |
-| `RESOURCE_EXHAUSTED`             | a request over `grpc_max_recv_msg_size` (default 4 MiB), e.g. an `Add` of a 4 MiB record, or a response over the client's receive limit, e.g. a large `ReadRange` to a default client |
+| `RESOURCE_EXHAUSTED`             | an `Add` that would create a topic past `max_topics`, a request over `grpc_max_recv_msg_size` (default 4 MiB), e.g. an `Add` of a 4 MiB record, or a response over the client's receive limit, e.g. a large `ReadRange` to a default client |
 | `UNAVAILABLE`                    | the server is shutting down (open tails end with it), its live feed of new records failed, or its WAL is broken and refuses writes (`Add`, `Delete`) until the restart; retry later or on another server |
 | `DEADLINE_EXCEEDED` / `CANCELED` | context expired or cancelled                                                 |
 | `INTERNAL`                       | anything else (WAL failures, a panic); the message is always `internal error`, and the cause is in the server log |
@@ -412,6 +439,7 @@ Settings come from flags or environment variables of the same name (uppercased).
 | `wal_max_segment_size`    | `64MB`      | segment size before rotation                                                                                                 |
 | `wal_max_record_size`     | `8MB`       | largest single record the WAL accepts, `INVALID_ARGUMENT` above it; `grpc_max_recv_msg_size` applies first, so at its default `Add` rejects a 4 MiB record with `RESOURCE_EXHAUSTED` |
 | `max_batch_read_size`     | `1024`      | most records in one `ReadOffset` message                                                                                     |
+| `max_topics`              | `64`        | most topics besides the default one; `0` turns named topics off, a negative value fails startup                              |
 | `max_range_records`       | `128`       | most records one `ReadRange` returns; a longer range is `INVALID_ARGUMENT`; `0` or below keeps the default                   |
 | `max_read_bytes`          | `32000`     | most encoded bytes in one `ReadOffset` message; see [Tail message size](#tail-message-size)                                  |
 | `max_concurrent_streams`  | `4096`      | most simultaneous gRPC streams per connection (e.g. `ReadOffset` tails); `0` or below keeps the default                      |

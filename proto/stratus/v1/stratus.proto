@@ -2,7 +2,6 @@ syntax = "proto3";
 
 import "google/protobuf/timestamp.proto";
 import "google/protobuf/duration.proto";
-import "google/protobuf/empty.proto";
 
 package stratus.v1;
 
@@ -12,9 +11,14 @@ service StreamService {
   rpc Delete(DeleteRequest) returns (DeleteResponse);
   rpc Add(AddRequest) returns (AddResponse);
   rpc ReadRange(ReadRangeRequest) returns (ReadResponse);
-  rpc ReconcileCache(google.protobuf.Empty) returns (ReconcileCacheResponse);
-  rpc GetStreamInfo(google.protobuf.Empty) returns (GetStreamInfoResponse);
+  rpc ReconcileCache(ReconcileCacheRequest) returns (ReconcileCacheResponse);
+  rpc GetStreamInfo(GetStreamInfoRequest) returns (GetStreamInfoResponse);
   rpc ReadOffset(ReadOffsetRequest) returns (stream ReadResponse);
+}
+
+message GetStreamInfoRequest {
+  // topic names the stream; empty is the default stream.
+  string topic = 1;
 }
 
 message GetStreamInfoResponse {
@@ -27,6 +31,11 @@ message StreamInfo {
   uint64 fs_records=3;
   // max_range_records is the most records one ReadRange returns.
   uint64 max_range_records=4;
+}
+
+message ReconcileCacheRequest {
+  // topic names the stream; empty is the default stream.
+  string topic = 1;
 }
 
 message ReconcileCacheResponse {
@@ -54,16 +63,23 @@ message ReadOffsetRequest {
   uint64 start_id = 1;
   uint64 max_records = 2;
   google.protobuf.Duration timeout = 3;
+  // topic names the stream; empty is the default stream.
+  string topic = 4;
 }
 
 message ReadRangeRequest {
   uint64 start_id = 1;
   uint64 end_id = 2;
   google.protobuf.Duration timeout = 3;
+  // topic names the stream; empty is the default stream.
+  string topic = 4;
 }
 
 message AddRequest {
   repeated InputRecord records = 1;
+  // topic names the stream; empty is the default stream. The first Add to a
+  // topic creates it.
+  string topic = 2;
 }
 
 message AddResponse {
@@ -78,6 +94,8 @@ message ReadResponse {
 
 message DeleteRequest {
   uint64 end_id = 1;
+  // topic names the stream; empty is the default stream.
+  string topic = 2;
 }
 
 message DeleteResponse {

@@ -11,6 +11,7 @@ import (
 	"os/signal"
 	"runtime"
 	"strconv"
+	"sync"
 	"syscall"
 	"time"
 
@@ -28,6 +29,7 @@ import (
 	"github.com/barnowlsnest/stratus/internal/dedup"
 	"github.com/barnowlsnest/stratus/internal/storage"
 	"github.com/barnowlsnest/stratus/internal/stream"
+	"github.com/barnowlsnest/stratus/internal/topics"
 )
 
 const (
@@ -68,20 +70,29 @@ func run() error {
 		return err
 	}
 
-	w, err := newWAL(appCfg, appLogger)
+	// The cache loops have their own context, canceled only once gRPC has
+	// stopped: an Add in progress waits for the loop to cache its records, so
+	// stopping the loop at the signal left it waiting until its own deadline.
+	streamCtx, streamCancel := context.WithCancel(mainCtx)
+	defer streamCancel()
+
+	var g errgroup.Group
+	failed := &failure{cancel: sysCancel}
+
+	// A topic created by an Add joins g while g.Wait runs. That is safe: the
+	// shutdown goroutine is in g too, and it waits for every Add to return.
+	allTopics, err := newTopics(appCfg, appLogger, failed.set, func(name string, str *stream.Stream) {
+		g.Go(func() error {
+			return runStream(streamCtx, str.Start, func(err error) { failed.set(fmt.Errorf("topic %q: %w", name, err)) })
+		})
+	})
 	if err != nil {
 		return err
 	}
 
-	defer func() { _ = w.Close() }()
+	defer func() { _ = allTopics.Close() }()
 
-	walStorage, err := newStorage(sysCtx, w, appCfg, dedup.New(appCfg.DedupWindow))
-	if err != nil {
-		return err
-	}
-
-	walStream, err := newStream(walStorage, appCfg)
-	if err != nil {
+	if err := allTopics.OpenAll(sysCtx); err != nil {
 		return err
 	}
 
@@ -97,16 +108,10 @@ func run() error {
 		return err
 	}
 
-	apiServer := server.New(walStream)
+	apiServer := server.New(serverTopics{allTopics})
 	stratusv1.RegisterStreamServiceServer(grpcServer, apiServer)
 
 	pprofServer := startPprof(appCfg, appLogger)
-
-	// The cache loop has its own context, canceled only once gRPC has stopped:
-	// an Add in progress waits for the loop to cache its records, so stopping
-	// the loop at the signal left it waiting until its own deadline.
-	streamCtx, streamCancel := context.WithCancel(mainCtx)
-	defer streamCancel()
 
 	stop := stopArgs{
 		log:       appLogger,
@@ -117,26 +122,19 @@ func run() error {
 		stopCache: streamCancel,
 	}
 
-	var (
-		g         errgroup.Group
-		streamErr error
-	)
 	g.Go(func() error {
 		<-sysCtx.Done()
 		return shutdown(context.Cause(sysCtx), stop)
 	})
-	g.Go(func() error {
-		streamErr = runStream(streamCtx, walStream.Start, sysCancel)
-		return streamErr
-	})
+	allTopics.RunAll()
 
-	// If the stream never got ready (a signal, a failed Start or the start
+	// If a stream never got ready (a signal, a failed Start or the start
 	// timeout), nothing is served, but run still waits below for the shutdown
-	// and the cache load to end, so the WAL never closes under the load.
-	ready, startErr := waitForStream(sigCtx, sysCtx, walStream, startTimeout)
+	// and the cache loads to end, so no WAL closes under its load.
+	ready, startErr := waitForStream(sigCtx, sysCtx, allTopics, startTimeout)
 	if ready {
 		g.Go(func() error {
-			appLogger.Info("stream is ready")
+			appLogger.Info("streams are ready")
 			appLogger.Info("grpc: serving", logger.Field{Key: addrField, Value: addr})
 			defer sysCancel(nil)
 			return grpcServer.Serve(lis)
@@ -147,7 +145,7 @@ func run() error {
 		sysCancel(startErr)
 	}
 
-	waitAndStop(&g, walStream, appLogger)
+	waitAndStop(&g, allTopics, appLogger)
 
 	// A signal before the stream got ready is a normal stop: startErr is nil.
 	if !ready {
@@ -155,12 +153,12 @@ func run() error {
 	}
 
 	// A failed live feed exits non-zero, so a supervisor restarts the process.
-	return streamErr
+	return failed.Err()
 }
 
 // waitAndStop waits for the errgroup's goroutines, logging their error, then
-// stops the stream, waiting up to stopTimeout for Start to return.
-func waitAndStop(g *errgroup.Group, str *stream.Stream, appLogger *logger.Logger) {
+// stops the streams, waiting up to stopTimeout for every Start to return.
+func waitAndStop(g *errgroup.Group, allTopics *topics.Topics, appLogger *logger.Logger) {
 	if err := g.Wait(); err != nil {
 		appLogger.Error(fmt.Sprintf("app error: %s", err.Error()))
 	}
@@ -168,16 +166,41 @@ func waitAndStop(g *errgroup.Group, str *stream.Stream, appLogger *logger.Logger
 	stopCtx, stopCancel := context.WithTimeout(context.Background(), stopTimeout)
 	defer stopCancel()
 
-	appLogger.Info("stoping the stream: ", logger.Field{Key: timeoutField, Value: stopTimeout.String()})
-	str.Stop(stopCtx)
+	appLogger.Info("stopping the streams: ", logger.Field{Key: timeoutField, Value: stopTimeout.String()})
+	allTopics.Stop(stopCtx)
 }
 
-// startWaiter is the part of *stream.Stream that waitForStream uses.
+// failure keeps the first error a stream failed with, which run returns, and
+// shuts the server down with it as the cause.
+type failure struct {
+	cancel context.CancelCauseFunc
+	mu     sync.Mutex
+	err    error
+}
+
+func (f *failure) set(err error) {
+	f.mu.Lock()
+	if f.err == nil {
+		f.err = err
+	}
+	f.mu.Unlock()
+
+	f.cancel(err)
+}
+
+func (f *failure) Err() error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	return f.err
+}
+
+// startWaiter is the part of *topics.Topics that waitForStream uses.
 type startWaiter interface {
 	WaitForStart(ctx context.Context, timeout time.Duration) error
 }
 
-// waitForStream waits up to timeout for the stream's cache to be warm. A
+// waitForStream waits up to timeout for each stream's cache to be warm. A
 // stream that failed to start ends sysCtx with its error as the cause, and that
 // error is returned instead of sysCtx's. A signal (sigCtx ending first) is a
 // normal stop: ready is false and err is nil.
@@ -351,8 +374,72 @@ func serverInterceptors(
 	return unary, streaming
 }
 
-func newWAL(appCfg *config.Config, appLogger *logger.Logger) (*wal.WAL, error) {
-	w, re, err := wal.Open(appCfg.WALDir,
+// serverTopics is *topics.Topics as the server sees it.
+type serverTopics struct {
+	*topics.Topics
+}
+
+func (t serverTopics) Get(name string) (server.Stream, error) {
+	str, err := t.Topics.Get(name)
+	if err != nil {
+		return nil, err
+	}
+
+	return str, nil
+}
+
+func (t serverTopics) GetOrCreate(ctx context.Context, name string, records []*storage.Record) (server.Stream, error) {
+	str, err := t.Topics.GetOrCreate(ctx, name, records)
+	if err != nil {
+		return nil, err
+	}
+
+	return str, nil
+}
+
+// newTopics builds the set of topics. run starts a stream's cache loop, and
+// fail shuts the server down when a new topic's stream does not start.
+func newTopics(
+	appCfg *config.Config, appLogger *logger.Logger, fail func(error), run func(string, *stream.Stream),
+) (*topics.Topics, error) {
+	return topics.New(
+		topics.WithDir(appCfg.WALDir),
+		topics.WithMaxTopics(appCfg.MaxTopics),
+		topics.WithMaxRecordSize(appCfg.WALMaxRecordSize),
+		topics.WithStartTimeout(startTimeout),
+		topics.WithRun(run),
+		topics.WithFail(fail),
+		topics.WithOpen(func(ctx context.Context, dir string) (*topics.Topic, error) {
+			return openTopic(ctx, dir, appCfg, appLogger)
+		}),
+	)
+}
+
+// openTopic opens the WAL in dir and builds the stream over it. On an error it
+// leaves no WAL open.
+func openTopic(ctx context.Context, dir string, appCfg *config.Config, appLogger *logger.Logger) (*topics.Topic, error) {
+	w, err := newWAL(dir, appCfg, appLogger)
+	if err != nil {
+		return nil, err
+	}
+
+	walStorage, err := newStorage(ctx, dir, w, appCfg, dedup.New(appCfg.DedupWindow))
+	if err != nil {
+		_ = w.Close()
+		return nil, err
+	}
+
+	walStream, err := newStream(walStorage, appCfg)
+	if err != nil {
+		_ = w.Close()
+		return nil, err
+	}
+
+	return &topics.Topic{Stream: walStream, Close: w.Close}, nil
+}
+
+func newWAL(dir string, appCfg *config.Config, appLogger *logger.Logger) (*wal.WAL, error) {
+	w, re, err := wal.Open(dir,
 		wal.WithBatchSize(appCfg.WALBatchSize),
 		wal.WithMaxSegmentSize(appCfg.WALMaxSegmentSize),
 		wal.WithMaxRecordSize(appCfg.WALMaxRecordSize),
@@ -363,7 +450,7 @@ func newWAL(appCfg *config.Config, appLogger *logger.Logger) (*wal.WAL, error) {
 	}
 
 	appLogger.Info("wal: opened",
-		logger.StringField("wal_dir", appCfg.WALDir),
+		logger.StringField("wal_dir", dir),
 		logger.Uint64Field("entries_recovered", re.EntriesRecovered),
 		logger.IntField("segments_removed", re.SegmentsRemoved),
 		logger.Uint64Field("first_lsn", re.FirstLSN),
@@ -377,12 +464,12 @@ func newWAL(appCfg *config.Config, appLogger *logger.Logger) (*wal.WAL, error) {
 // zero or less keeps the storage's default. ctx is the signal context, so a
 // shutdown signal stops the dedup key reload at startup.
 func newStorage(
-	ctx context.Context, w *wal.WAL, appCfg *config.Config, d *dedup.Deduplicator,
+	ctx context.Context, dir string, w *wal.WAL, appCfg *config.Config, d *dedup.Deduplicator,
 ) (*storage.Storage, error) {
 	return storage.New(ctx,
 		storage.WithDeduplicator(d),
 		storage.WithWAL(w),
-		storage.WithDir(appCfg.WALDir),
+		storage.WithDir(dir),
 		storage.WithMaxReadBatchSize(uint64(max(appCfg.MaxBatchReadSize, 0))),
 		storage.WithMaxRangeRecords(uint64(max(appCfg.MaxRangeRecords, 0))),
 	)

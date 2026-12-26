@@ -89,7 +89,7 @@ func (s *SeedSuite) startServer(count int, maxRange uint64) *stratusv1.Client {
 	wg.Go(func() { _ = str.Start(context.Background()) })
 	s.Require().NoError(str.WaitForStart(context.Background(), callTimeout))
 
-	client := s.serve(server.New(str))
+	client := s.serve(server.New(oneTopic{str}))
 
 	s.T().Cleanup(func() {
 		str.Stop(context.Background())
@@ -221,3 +221,16 @@ func (s *SeedSuite) TestSeedStopsPartway() {
 		})
 	}
 }
+
+// oneTopic is a Topics where every topic is str.
+type oneTopic struct {
+	str server.Stream
+}
+
+func (t oneTopic) Get(string) (server.Stream, error) { return t.str, nil }
+
+func (t oneTopic) GetOrCreate(context.Context, string, []*storage.Record) (server.Stream, error) {
+	return t.str, nil
+}
+
+func (oneTopic) StopCreating() {}
