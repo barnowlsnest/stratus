@@ -25,6 +25,7 @@ import (
 
 	stratusv1 "github.com/barnowlsnest/stratus/api/grpc/stratus/v1"
 	"github.com/barnowlsnest/stratus/cmd/app/config"
+	"github.com/barnowlsnest/stratus/cmd/app/health"
 	"github.com/barnowlsnest/stratus/cmd/app/server"
 	"github.com/barnowlsnest/stratus/internal/dedup"
 	"github.com/barnowlsnest/stratus/internal/storage"
@@ -47,6 +48,10 @@ const (
 	pprofWriteTimeout = 2 * time.Minute
 )
 
+// listen opens the health and gRPC ports. Only tests replace it, to make a
+// listener fail.
+var listen health.Listen = net.Listen
+
 func main() {
 	if err := run(); err != nil {
 		log.Fatal(err)
@@ -63,8 +68,8 @@ func run() error {
 	sigCtx, sigCancel := signal.NotifyContext(mainCtx, syscall.SIGINT, syscall.SIGTERM, syscall.SIGQUIT)
 	defer sigCancel()
 
-	// sysCtx also ends when the stream's live feed fails, with that failure as
-	// its cause, so the server shuts down as on a signal.
+	// sysCtx also ends when a stream, the health port or the gRPC port fails,
+	// with that failure as its cause, so the server shuts down as on a signal.
 	sysCtx, sysCancel := context.WithCancelCause(sigCtx)
 	defer sysCancel(nil)
 
@@ -82,6 +87,15 @@ func run() error {
 	var g errgroup.Group
 	failed := &failure{cancel: sysCancel}
 
+	// Before any WAL opens, so a long load does not look like a dead process,
+	// and closed after them all.
+	healthServer, err := health.Start(appCfg.HealthAddr, listen, appLogger, failed.set)
+	if err != nil {
+		return err
+	}
+
+	defer func() { _ = healthServer.Close() }()
+
 	// A topic created by an Add joins g while g.Wait runs. That is safe: the
 	// shutdown goroutine is in g too, and it waits for every Add to return.
 	allTopics, err := newTopics(appCfg, appLogger, failed.set, func(name string, str *stream.Stream) {
@@ -96,11 +110,11 @@ func run() error {
 	defer func() { _ = allTopics.Close() }()
 
 	if err := allTopics.OpenAll(sysCtx); err != nil {
-		return err
+		return failed.or(err)
 	}
 
 	addr := net.JoinHostPort(appCfg.Host, strconv.Itoa(appCfg.Port))
-	lis, err := net.Listen("tcp", addr)
+	lis, err := listen("tcp", addr)
 	if err != nil {
 		return err
 	}
@@ -118,6 +132,7 @@ func run() error {
 
 	stop := stopArgs{
 		log:       appLogger,
+		health:    healthServer,
 		pprof:     pprofServer,
 		grpc:      grpcServer,
 		api:       apiServer,
@@ -140,7 +155,8 @@ func run() error {
 			appLogger.Info("streams are ready")
 			appLogger.Info("grpc: serving", logger.Field{Key: addrField, Value: addr})
 			defer sysCancel(nil)
-			return grpcServer.Serve(lis)
+			healthServer.Ready()
+			return serveGRPC(grpcServer, lis, failed.set)
 		})
 	} else {
 		// The start timeout has not ended sysCtx yet; a signal or a failed
@@ -155,8 +171,23 @@ func run() error {
 		return startErr
 	}
 
-	// A failed live feed exits non-zero, so a supervisor restarts the process.
+	// A failed live feed or port exits non-zero, so a supervisor restarts the process.
 	return failed.Err()
+}
+
+// serveGRPC serves until the server is stopped. When serving ends any other
+// way, fail is called with the error, so the process exits non-zero.
+func serveGRPC(grpcServer *grpc.Server, lis net.Listener, fail func(error)) error {
+	err := grpcServer.Serve(lis)
+	// A signal can stop the server before Serve begins: a normal stop.
+	if err == nil || errors.Is(err, grpc.ErrServerStopped) {
+		return nil
+	}
+
+	err = fmt.Errorf("grpc: serve: %w", err)
+	fail(err)
+
+	return err
 }
 
 // waitAndStop waits for the errgroup's goroutines, logging their error, then
@@ -173,8 +204,8 @@ func waitAndStop(g *errgroup.Group, allTopics *topics.Topics, appLogger *logger.
 	allTopics.Stop(stopCtx)
 }
 
-// failure keeps the first error a stream failed with, which run returns, and
-// shuts the server down with it as the cause.
+// failure keeps the first error of a stream, the health port or the gRPC port,
+// which run returns, and shuts the server down with it as the cause.
 type failure struct {
 	cancel context.CancelCauseFunc
 	mu     sync.Mutex
@@ -196,6 +227,16 @@ func (f *failure) Err() error {
 	defer f.mu.Unlock()
 
 	return f.err
+}
+
+// or returns the first failure, or err if there is none. A failure cancels what
+// is still starting, whose own err then says only that it was canceled.
+func (f *failure) or(err error) error {
+	if failed := f.Err(); failed != nil {
+		return failed
+	}
+
+	return err
 }
 
 // startWaiter is the part of *topics.Topics that waitForStream uses.
@@ -241,11 +282,12 @@ func runStream(ctx context.Context, start func(context.Context) error, cancel co
 	return err
 }
 
-// stopArgs is what shutdown stops: the pprof server (nil when disabled), the
-// gRPC server and its API server, bounded by timeout, and then the stream's
+// stopArgs is what shutdown stops: the health server (nil when disabled), which
+// is only made not ready, the pprof server (nil when disabled), the gRPC server and its API server, bounded by timeout, and then the stream's
 // cache loop through stopCache.
 type stopArgs struct {
 	log       *logger.Logger
+	health    *health.Server
 	pprof     *http.Server
 	grpc      *grpc.Server
 	api       *server.Server
@@ -253,11 +295,12 @@ type stopArgs struct {
 	stopCache func()
 }
 
-// shutdown stops pprof, then gRPC and the cache loop (see stopServing), once
+// shutdown makes the server not ready, stops pprof, then gRPC and the cache loop (see stopServing), once
 // cause has ended the signal context. It returns nil: a signal is a normal
 // stop, and returning its context error made run log it as an app error.
 func shutdown(cause error, a stopArgs) error {
 	a.log.Info(fmt.Sprintf("shutting down: %s", cause.Error()))
+	a.health.NotReady()
 	stopPprof(a.pprof, a.log)
 	if stopServing(a) {
 		a.log.Warn("grpc: open RPCs did not finish in time, forced a stop",

@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"io"
 	"net"
 	"os"
@@ -435,6 +436,44 @@ func (s *TopicsSuite) runFailsWithTopic(linked bool) {
 		s.Fail("unexpected record")
 	}
 	s.Equal(codes.Unavailable, status.Code(tail.Err()), tail.Err())
+}
+
+// A gRPC port that stops working shuts the server down, and run returns its
+// error, so the process exits non-zero.
+func (s *TopicsSuite) TestRunFailsWithGRPCPort() {
+	ctx, cancel := context.WithTimeout(context.Background(), 4*stopWait)
+	defer cancel()
+
+	opened := make(chan *failingListener, 1)
+	listen = func(network, addr string) (net.Listener, error) {
+		lis, err := net.Listen(network, addr)
+		if err != nil {
+			return nil, err
+		}
+		failing := &failingListener{Listener: lis, err: errors.New("accept failed"), closed: make(chan struct{})}
+		opened <- failing
+		return failing, nil
+	}
+	defer func() { listen = net.Listen }()
+
+	client, result := s.startRun(s.T().TempDir())
+	_, err := client.Add(ctx, inputs(1))
+	s.Require().NoError(err)
+
+	failing := <-opened
+	failing.fail()
+	s.ErrorIs(s.waitRun(result), failing.err)
+}
+
+// A server stopped before it serves, as by a signal while it starts, is a
+// normal stop: an error here would be logged as an app error.
+func (s *TopicsSuite) TestServeGRPCAfterStop() {
+	lis, err := net.Listen("tcp", "127.0.0.1:0")
+	s.Require().NoError(err)
+	grpcServer := grpc.NewServer()
+	grpcServer.Stop()
+
+	s.NoError(serveGRPC(grpcServer, lis, func(err error) { s.Fail("unexpected failure", err) }))
 }
 
 // run refuses to start over a directory that is no topic, a topic linked to

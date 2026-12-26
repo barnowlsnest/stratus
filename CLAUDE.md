@@ -51,6 +51,13 @@ calls `Server.Shutdown`, which ends every `ReadOffset` tail with `UNAVAILABLE` (
 then `GracefulStop` for unary RPCs, forced to `Stop` after `shutdown_timeout` (default 30s), which still waits for handlers to return
 (each returns once canceled). Only then does
 it cancel `stream.Start`'s own context: an `Add` in progress waits for the cache loop to cache its records.
+When `health_addr` is set, `cmd/app/health` serves `/livez` and `/readyz` over plain HTTP without auth: grpc-gateway's health
+endpoints over gRPC's own health service, called in the process, so they answer before the gRPC port is served. The listener
+opens before any WAL and closes after them all; an error on it fails the start or goes down the failed-stream path.
+`Ready` is called just before `grpc.Serve`, and `shutdown` calls `NotReady` first, after which `Ready` does nothing. It is a
+package, not a file in `cmd/app`, because the build compiles `cmd/app/stratus.go` alone. `listen` in `stratus.go` is a
+test-only hook that lets tests make the health or gRPC listener fail. An error from `grpc.Serve` goes down the failed-stream
+path too, except `grpc.ErrServerStopped` (stopped before it served, a normal stop).
 When `pprof_addr` is set, `startPprof` also serves `net/http/pprof` on its own mux and plain HTTP listener, outside the errgroup
 and without auth or TLS: a pprof listen or serve error is only logged so streaming continues, and the
 signal goroutine shuts it down before `GracefulStop`. `pprof_block_rate`/`pprof_mutex_fraction`
