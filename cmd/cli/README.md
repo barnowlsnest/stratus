@@ -81,8 +81,7 @@ connection is plaintext. `SIGINT` and `SIGTERM` cancel the in-flight call and sh
 | `delete`    | `d`, `del`           | delete the records before an id                   |
 | `reconcile` | `re`, `rec`          | rebuild the in-memory cache from the WAL          |
 
-Every command takes `--topic` (`-t`), the topic to use, or reads it from the `TOPIC` environment
-variable; without either, it uses the server's default stream. The
+Every command takes `--topic` (`-t`), the topic to use; without it, the server's default stream. The
 first `add` or `addfile` to a topic creates it, and the other commands fail with `NOT_FOUND` on one
 that does not exist. The TUI shows only the default stream.
 

@@ -77,12 +77,14 @@ func (s *FlagsSuite) TestFlags() {
 		{name: "delete", make: NewDelete, args: []string{"-e", "4", "-t", "orders"},
 			expected: &pb.DeleteRequest{EndId: 4, Topic: "orders"}},
 		{name: "add without data", make: NewAdd, args: []string{"-k", "1"}, expectedErr: "data"},
-		{name: "add with bad key", make: NewAdd, args: []string{"-k", "x", "-d", "a"}, expectedErr: "invalid --key"},
+		{name: "add with bad key", make: NewAdd, args: []string{"-k", "x", "-d", "a"},
+			expectedErr: `invalid --key "x": must be a non-negative integer`},
 		{name: "addfile without file", make: NewAddFile, expectedErr: "input-file"},
 		{name: "get without end", make: NewGet, args: []string{"-s", "1"}, expectedErr: "end-id"},
 		{name: "offset without max", make: NewOffset, args: []string{"-s", "1"}, expectedErr: "max-records"},
 		{name: "delete without end", make: NewDelete, expectedErr: "end-id"},
-		{name: "delete with negative end", make: NewDelete, args: []string{"-e", "-1"}, expectedErr: "invalid --end-id"},
+		{name: "delete with negative end", make: NewDelete, args: []string{"-e", "-1"},
+			expectedErr: `invalid --end-id "-1": must be a non-negative integer`},
 	}
 
 	srv := &lastServer{}

@@ -12,18 +12,21 @@ import (
 	"github.com/spf13/viper"
 )
 
-// Tags of the option structs besides go-configlib's own, for what it does not
-// support: short:"s" is a flag's one-letter form, required:"true" makes the
+// Tags of the option structs. name and default are go-configlib's own; the
+// others are for what it does not support: short:"s" is a flag's one-letter form, required:"true" makes the
 // command fail without the flag.
 const (
 	tagName     = "name"
+	tagDefault  = "default"
 	tagShort    = "short"
 	tagRequired = "required"
 )
 
 // bindOptions registers the flags of opts, a pointer to a struct with
-// go-configlib tags, on cmd. The returned load fills opts from the flags,
-// environment variables and defaults; call it when the command runs.
+// go-configlib tags, on cmd. The returned load fills opts from the flags
+// and defaults; call it when the command runs. The environment variables
+// go-configlib also binds are ignored: they are named after the flag alone, so
+// a TOPIC set for another program would choose the topic a delete acts on.
 func bindOptions[T any](cmd *cobra.Command, opts *T) (load func() error, err error) {
 	config := viper.New()
 	flags := pflag.NewFlagSet(cmd.Name(), pflag.ContinueOnError)
@@ -34,12 +37,14 @@ func bindOptions[T any](cmd *cobra.Command, opts *T) (load func() error, err err
 		return nil, fmt.Errorf("bind flags of %s: %w", cmd.Name(), err)
 	}
 
+	defaults := make(map[*pflag.Flag]string)
 	for _, field := range reflect.VisibleFields(reflect.TypeFor[T]()) {
 		f := flags.Lookup(field.Tag.Get(tagName))
 		if f == nil {
 			continue
 		}
 
+		defaults[f] = field.Tag.Get(tagDefault)
 		f.Shorthand = field.Tag.Get(tagShort)
 		cmd.Flags().AddFlag(f)
 		if field.Tag.Get(tagRequired) == "true" {
@@ -49,7 +54,16 @@ func bindOptions[T any](cmd *cobra.Command, opts *T) (load func() error, err err
 		}
 	}
 
-	return func() error { return configs.Load(config, opts) }, nil
+	return func() error {
+		for f, value := range defaults {
+			if !f.Changed {
+				// Set outranks the environment.
+				config.Set(f.Name, value)
+			}
+		}
+
+		return configs.Load(config, opts)
+	}, nil
 }
 
 // parseUint parses the value of an ID, key or count flag. These are strings in
@@ -57,7 +71,7 @@ func bindOptions[T any](cmd *cobra.Command, opts *T) (load func() error, err err
 func parseUint(name, value string) (uint64, error) {
 	n, err := strconv.ParseUint(value, 0, 64)
 	if err != nil {
-		return 0, fmt.Errorf("invalid --%s: %w", name, err)
+		return 0, fmt.Errorf("invalid --%s %q: must be a non-negative integer", name, value)
 	}
 
 	return n, nil
@@ -71,7 +85,7 @@ func parseTime(name, value string) (time.Time, error) {
 
 	at, err := time.Parse(time.RFC3339, value)
 	if err != nil {
-		return time.Time{}, fmt.Errorf("invalid --%s: %w", name, err)
+		return time.Time{}, fmt.Errorf("invalid --%s %q: must be an RFC 3339 time like 2026-01-02T09:00:00Z", name, value)
 	}
 
 	return at, nil

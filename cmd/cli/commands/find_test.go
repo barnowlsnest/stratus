@@ -84,8 +84,10 @@ func (s *FindSuite) TestFind() {
 			expectedEnd: nineAt.Add(time.Hour + 500*time.Millisecond)},
 		{name: "next page", args: []string{"--start-time", nine, "--page-token", "abc"}, expectedToken: "abc"},
 		{name: "no start", expectedErr: "start"},
-		{name: "bad start", args: []string{"--start-time", "9am"}, expectedErr: "invalid --start-time"},
-		{name: "bad end", args: []string{"--start-time", nine, "--end-time", "10am"}, expectedErr: "invalid --end-time"},
+		{name: "bad start", args: []string{"--start-time", "9am"},
+			expectedErr: `invalid --start-time "9am": must be an RFC 3339 time like 2026-01-02T09:00:00Z`},
+		{name: "bad end", args: []string{"--start-time", nine, "--end-time", "10am"},
+			expectedErr: `invalid --end-time "10am": must be an RFC 3339 time like 2026-01-02T09:00:00Z`},
 	}
 
 	srv := &findServer{}

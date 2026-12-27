@@ -55,8 +55,8 @@ func (s *TopicSuite) topicOf(str grpc.ServerStream) string {
 	return req.GetTopic()
 }
 
-// Every command sends its --topic, or TOPIC without the flag, or none without
-// both.
+// Every command sends its --topic; without the flag it sends none, whatever
+// TOPIC holds.
 func (s *TopicSuite) TestTopicFlag() {
 	file := filepath.Join(s.T().TempDir(), "in.csv")
 	s.Require().NoError(os.WriteFile(file, []byte("1,a\n"), 0o600))
@@ -93,7 +93,7 @@ func (s *TopicSuite) TestTopicFlag() {
 			for _, source := range []struct{ flag, env, expected string }{
 				{},
 				{flag: "orders", expected: "orders"},
-				{env: "env", expected: "env"},
+				{env: "env"},
 				{flag: "orders", env: "env", expected: "orders"},
 			} {
 				s.T().Setenv("TOPIC", source.env)
