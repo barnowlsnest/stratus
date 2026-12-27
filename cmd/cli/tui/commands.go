@@ -25,12 +25,12 @@ func tickCmd() tea.Cmd {
 	})
 }
 
-func fetchInfoCmd(ctx context.Context, client *stratusv1.Client) tea.Cmd {
+func fetchInfoCmd(ctx context.Context, client *stratusv1.Client, topic string) tea.Cmd {
 	return func() tea.Msg {
 		callCtx, cancel := context.WithTimeout(ctx, callTimeout)
 		defer cancel()
 
-		info, err := client.GetStreamInfo(callCtx)
+		info, err := client.GetStreamInfo(callCtx, stratusv1.WithTopic(topic))
 
 		return infoMsg{info: info, err: err}
 	}
@@ -46,7 +46,7 @@ var errSeedIncomplete = errors.New("history read ended early")
 // stops partway keeps the records it got and reports why, and the live tail
 // resumes after the last record it got (from startID if none), so the records
 // it missed are not skipped.
-func seedCmd(ctx context.Context, client *stratusv1.Client, rng stratusv1.Range) tea.Cmd {
+func seedCmd(ctx context.Context, client *stratusv1.Client, topic string, rng stratusv1.Range) tea.Cmd {
 	return func() tea.Msg {
 		if rng.End == 0 {
 			return seedMsg{nextID: 1}
@@ -63,7 +63,7 @@ func seedCmd(ctx context.Context, client *stratusv1.Client, rng stratusv1.Range)
 		callCtx, cancel := context.WithTimeout(ctx, callTimeout)
 		defer cancel()
 
-		records, err := readSeed(callCtx, client, startID, rng.End)
+		records, err := readSeed(callCtx, client, topic, startID, rng.End)
 
 		nextID := startID
 		if len(records) > 0 {
@@ -76,9 +76,11 @@ func seedCmd(ctx context.Context, client *stratusv1.Client, rng stratusv1.Range)
 
 // readSeed reads startID through endID with one ReadOffset and returns the
 // records it got, with the error that stopped it before endID, if any.
-func readSeed(ctx context.Context, client *stratusv1.Client, startID, endID uint64) ([]stratusv1.OutputRecord, error) {
+func readSeed(
+	ctx context.Context, client *stratusv1.Client, topic string, startID, endID uint64,
+) ([]stratusv1.OutputRecord, error) {
 	// ReadOffset sends one record fewer than max_records.
-	tail, err := client.ReadOffset(ctx, startID, endID-startID+2, callTimeout)
+	tail, err := client.ReadOffset(ctx, startID, endID-startID+2, callTimeout, stratusv1.WithTopic(topic))
 	if err != nil {
 		return nil, err
 	}
@@ -109,48 +111,48 @@ func waitTailCmd(events <-chan tailEvent) tea.Cmd {
 	}
 }
 
-func addCmd(ctx context.Context, client *stratusv1.Client, key uint64, data string) tea.Cmd {
+func addCmd(ctx context.Context, client *stratusv1.Client, topic string, key uint64, data string) tea.Cmd {
 	return func() tea.Msg {
 		callCtx, cancel := context.WithTimeout(ctx, callTimeout)
 		defer cancel()
 
-		res, err := client.Add(callCtx, []stratusv1.InputRecord{{DedupKey: key, RawData: []byte(data)}})
+		res, err := client.Add(callCtx, []stratusv1.InputRecord{{DedupKey: key, RawData: []byte(data)}}, stratusv1.WithTopic(topic))
 
 		return addMsg{res: res, err: err}
 	}
 }
 
-func deleteCmd(ctx context.Context, client *stratusv1.Client, endID uint64) tea.Cmd {
+func deleteCmd(ctx context.Context, client *stratusv1.Client, topic string, endID uint64) tea.Cmd {
 	return func() tea.Msg {
 		callCtx, cancel := context.WithTimeout(ctx, callTimeout)
 		defer cancel()
 
-		res, err := client.Delete(callCtx, endID)
+		res, err := client.Delete(callCtx, endID, stratusv1.WithTopic(topic))
 
 		return deleteMsg{res: res, err: err}
 	}
 }
 
 // findCmd loads the next page of found, or its first one.
-func findCmd(ctx context.Context, client *stratusv1.Client, found *results) tea.Cmd {
+func findCmd(ctx context.Context, client *stratusv1.Client, topic string, found *results) tea.Cmd {
 	start, end, token := found.start, found.end, found.token
 
 	return func() tea.Msg {
 		callCtx, cancel := context.WithTimeout(ctx, callTimeout)
 		defer cancel()
 
-		page, err := client.FindByTime(callCtx, start, end, token)
+		page, err := client.FindByTime(callCtx, start, end, token, stratusv1.WithTopic(topic))
 
 		return findMsg{found: found, page: page, err: err}
 	}
 }
 
-func reconcileCmd(ctx context.Context, client *stratusv1.Client) tea.Cmd {
+func reconcileCmd(ctx context.Context, client *stratusv1.Client, topic string) tea.Cmd {
 	return func() tea.Msg {
 		callCtx, cancel := context.WithTimeout(ctx, callTimeout)
 		defer cancel()
 
-		rng, err := client.ReconcileCache(callCtx)
+		rng, err := client.ReconcileCache(callCtx, stratusv1.WithTopic(topic))
 
 		return reconcileMsg{rng: rng, err: err}
 	}

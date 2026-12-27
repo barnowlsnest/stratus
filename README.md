@@ -266,8 +266,8 @@ send, is the default stream in `wal_dir`.
 - **Cost:** each topic holds up to `cache_size` records in memory, its own open files and its own
   goroutines.
 
-In the Go client pass `stratusv1.WithTopic("orders")` to any call; in the CLI, `--topic orders`. The
-TUI shows only the default stream.
+In the Go client pass `stratusv1.WithTopic("orders")` to any call; in the CLI, `--topic orders`; in
+the TUI, press `t` and type the name.
 
 #### Topics on other disks
 

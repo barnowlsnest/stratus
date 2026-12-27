@@ -136,7 +136,7 @@ func (s *SeedSuite) TestSeedIgnoresRangeLimit() {
 		s.Run(tc.name, func() {
 			client := s.startServer(tc.count, 3)
 
-			actual, ok := seedCmd(context.Background(), client, stratusv1.Range{Start: 1, End: uint64(tc.count)})().(seedMsg)
+			actual, ok := seedCmd(context.Background(), client, "", stratusv1.Range{Start: 1, End: uint64(tc.count)})().(seedMsg)
 			s.Require().True(ok)
 			s.Require().NoError(actual.err)
 			s.Equal(tc.expectedIDs, seedIDs(actual))
@@ -211,7 +211,7 @@ func (s *SeedSuite) TestSeedStopsPartway() {
 		s.Run(tc.name, func() {
 			client := s.serve(&partialTail{sent: tc.sent, err: tc.svcErr})
 
-			actual, ok := seedCmd(context.Background(), client, stratusv1.Range{Start: 1, End: 10})().(seedMsg)
+			actual, ok := seedCmd(context.Background(), client, "", stratusv1.Range{Start: 1, End: 10})().(seedMsg)
 			s.Require().True(ok)
 			s.Require().Error(actual.err)
 			if tc.expectedErr != nil {

@@ -9,6 +9,8 @@ import (
 
 	"charm.land/bubbles/v2/viewport"
 	tea "charm.land/bubbletea/v2"
+	"google.golang.org/grpc/codes"
+	grpcstatus "google.golang.org/grpc/status"
 
 	"github.com/barnowlsnest/stratus/cmd/cli/options"
 	"github.com/barnowlsnest/stratus/pkg/stratusv1"
@@ -43,6 +45,7 @@ const (
 	keyClear     = "c"
 	keyFind      = "/"
 	keyNextPage  = "n"
+	keyTopic     = "t"
 )
 
 type zone int
@@ -83,8 +86,9 @@ type results struct {
 // Model is the root Bubble Tea model of the stratus TUI: a live stream viewer
 // on the left, live stream info and the command menu on the right.
 type Model struct {
-	// ctx yields the context every server call is issued under, resolved at
-	// call time rather than stored on the model.
+	// ctx yields the context every write is issued under, resolved at call time
+	// rather than stored on the model. Reads use the session's, which ends when
+	// the topic is switched.
 	ctx    func() context.Context
 	client *stratusv1.Client
 	opts   *options.Options
@@ -93,6 +97,8 @@ type Model struct {
 	width  int
 	height int
 	ready  bool
+
+	session *session
 
 	viewer viewport.Model
 	lines  []string
@@ -114,8 +120,11 @@ type Model struct {
 	form   *form
 	status status
 
-	tail    <-chan tailEvent
-	tailing bool
+	tail <-chan tailEvent
+	// loaded is set once the topic's history was asked for, after which its live
+	// tail runs, and missing while the server does not know the topic.
+	loaded  bool
+	missing bool
 	pulse   int
 }
 
@@ -129,9 +138,63 @@ func NewModel(ctx context.Context, client *stratusv1.Client, opts *options.Optio
 		follow: true,
 		menu:   newMenu(),
 	}
+	m.openSession("")
 	m.status = status{text: "linking to " + m.addr(), level: statusBusy}
 
 	return m
+}
+
+// openSession starts a session on topic.
+func (m *Model) openSession(topic string) {
+	ctx, stop := context.WithCancel(m.ctx())
+	m.session = &session{topic: topic, ctx: func() context.Context { return ctx }, stop: stop}
+}
+
+// send ties the answer of cmd to the current session.
+func (m *Model) send(cmd tea.Cmd) tea.Cmd {
+	current := m.session
+
+	return func() tea.Msg { return sessionMsg{session: current, msg: cmd()} }
+}
+
+func (m *Model) fetchInfo() tea.Cmd {
+	return m.send(fetchInfoCmd(m.session.ctx(), m.client, m.session.topic))
+}
+
+// switchTopic ends the session, with its live tail, and starts one on topic
+// with an empty view. Writes on their way are not stopped.
+func (m *Model) switchTopic(topic string) tea.Cmd {
+	m.session.stop()
+	m.openSession(topic)
+
+	m.lines, m.found, m.tail = nil, nil, nil
+	m.viewer.SetContentLines(nil)
+	m.refollow()
+	m.info, m.updatedAt = stratusv1.StreamInfo{}, time.Time{}
+	m.received, m.window, m.flux = 0, 0, 0
+	m.loaded, m.missing = false, false
+	m.zone = zoneStream
+	m.status = status{text: "switching to " + topicName(topic) + "…", level: statusBusy}
+
+	return m.fetchInfo()
+}
+
+// handleSession passes on a message of the current session. One of an ended
+// session is dropped, but for the result of a write, which goes to the status
+// bar with its topic.
+func (m *Model) handleSession(msg sessionMsg) tea.Cmd {
+	if msg.session == m.session {
+		_, cmd := m.Update(msg.msg)
+
+		return cmd
+	}
+
+	if result, ok := msg.msg.(writeResult); ok {
+		m.status = result.outcome()
+		m.status.text = topicName(msg.session.topic) + ": " + m.status.text
+	}
+
+	return nil
 }
 
 // addr is the stratus endpoint the console is attached to.
@@ -141,7 +204,7 @@ func (m *Model) addr() string {
 
 func (m *Model) Init() tea.Cmd {
 	return tea.Batch(
-		fetchInfoCmd(m.ctx(), m.client),
+		m.fetchInfo(),
 		tickCmd(),
 	)
 }
@@ -176,7 +239,12 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.window = 0
 		m.pulse++
 
-		return m, tea.Batch(fetchInfoCmd(m.ctx(), m.client), tickCmd())
+		return m, tea.Batch(m.fetchInfo(), tickCmd())
+
+	case sessionMsg:
+		cmd := m.handleSession(msg)
+
+		return m, cmd
 
 	case infoMsg:
 		cmd := m.handleInfo(msg)
@@ -194,7 +262,6 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, cmd
 
 	case tailDoneMsg:
-		m.tailing = false
 		m.append(eventLine(&m.styles, &m.styles.warn, time.Now(), "live tail stopped"))
 
 		return m, nil
@@ -224,30 +291,18 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 }
 
 func (m *Model) handleAdd(msg addMsg) tea.Cmd {
+	m.status = msg.outcome()
 	if msg.err != nil {
-		m.status = status{text: "append failed: " + reason(msg.err), level: statusFail}
-
 		return nil
 	}
 
-	m.status = status{
-		text:  fmt.Sprintf("appended #%d (%d duplicate)", msg.res.AddedRecords.End, msg.res.DuplicateRecords),
-		level: statusOK,
-	}
-
-	return fetchInfoCmd(m.ctx(), m.client)
+	return m.fetchInfo()
 }
 
 func (m *Model) handleDelete(msg deleteMsg) tea.Cmd {
+	m.status = msg.outcome()
 	if msg.err != nil {
-		m.status = status{text: "delete failed: " + reason(msg.err), level: statusFail}
-
 		return nil
-	}
-
-	m.status = status{
-		text:  fmt.Sprintf("deleted #%d → #%d", msg.res.DeletedRecords.Start, msg.res.DeletedRecords.End),
-		level: statusOK,
 	}
 
 	// The deleted records are gone from the stream, so snap back to the live end
@@ -258,22 +313,16 @@ func (m *Model) handleDelete(msg deleteMsg) tea.Cmd {
 			msg.res.StreamRecords.Start, msg.res.StreamRecords.End)))
 	m.refollow()
 
-	return fetchInfoCmd(m.ctx(), m.client)
+	return m.fetchInfo()
 }
 
 func (m *Model) handleReconcile(msg reconcileMsg) tea.Cmd {
+	m.status = msg.outcome()
 	if msg.err != nil {
-		m.status = status{text: "reconcile failed: " + reason(msg.err), level: statusFail}
-
 		return nil
 	}
 
-	m.status = status{
-		text:  fmt.Sprintf("cache reconciled #%d → #%d", msg.rng.Start, msg.rng.End),
-		level: statusOK,
-	}
-
-	return fetchInfoCmd(m.ctx(), m.client)
+	return m.fetchInfo()
 }
 
 // find opens a search in place of the live stream, which keeps filling behind
@@ -284,7 +333,7 @@ func (m *Model) find(start, end time.Time) tea.Cmd {
 	m.zone = zoneStream
 	m.status = status{text: "searching…", level: statusBusy}
 
-	return findCmd(m.ctx(), m.client, m.found)
+	return findCmd(m.session.ctx(), m.client, m.session.topic, m.found)
 }
 
 // nextPage loads the next page of the open search, unless one is on its way or
@@ -297,7 +346,7 @@ func (m *Model) nextPage() tea.Cmd {
 	m.found.loading = true
 	m.status = status{text: "loading next page…", level: statusBusy}
 
-	return findCmd(m.ctx(), m.client, m.found)
+	return findCmd(m.session.ctx(), m.client, m.session.topic, m.found)
 }
 
 // handleFind adds a page to the search it belongs to, and drops it when that
@@ -349,6 +398,12 @@ func (r *results) scroll(msg tea.Msg) tea.Cmd {
 }
 
 func (m *Model) handleInfo(msg infoMsg) tea.Cmd {
+	if grpcstatus.Code(msg.err) == codes.NotFound {
+		m.handleMissing()
+
+		return nil
+	}
+
 	if msg.err != nil {
 		if m.online {
 			m.append(eventLine(&m.styles, &m.styles.err, time.Now(), "link lost: "+reason(msg.err)))
@@ -359,19 +414,38 @@ func (m *Model) handleInfo(msg infoMsg) tea.Cmd {
 		return nil
 	}
 
-	first := !m.online
 	m.online = true
+	m.missing = false
 	m.info = msg.info
 	m.updatedAt = time.Now()
 
-	if first && !m.tailing {
-		m.tailing = true
-		m.status = status{text: "linked to " + m.addr(), level: statusOK}
-
-		return seedCmd(m.ctx(), m.client, msg.info.Range)
+	if m.loaded {
+		return nil
 	}
 
-	return nil
+	m.loaded = true
+	// The append that created the topic keeps its result in the status bar.
+	if m.status.level != statusOK {
+		m.status = status{text: "linked to " + m.addr(), level: statusOK}
+		if m.session.topic != "" {
+			m.status.text = "showing " + topicName(m.session.topic)
+		}
+	}
+
+	return m.send(seedCmd(m.session.ctx(), m.client, m.session.topic, msg.info.Range))
+}
+
+// handleMissing shows that the server is there but does not know the topic. The
+// info refresh goes on, so the topic is loaded once an append creates it.
+func (m *Model) handleMissing() {
+	m.online = true
+	m.info = stratusv1.StreamInfo{}
+	m.updatedAt = time.Now()
+
+	if !m.missing {
+		m.missing = true
+		m.status = status{text: topicName(m.session.topic) + " does not exist, " + labelAppend + " creates it", level: statusIdle}
+	}
 }
 
 func (m *Model) handleSeed(msg seedMsg) tea.Cmd {
@@ -386,23 +460,23 @@ func (m *Model) handleSeed(msg seedMsg) tea.Cmd {
 
 	m.append(eventLine(&m.styles, &m.styles.ok, now, fmt.Sprintf("live tail from #%d", msg.nextID)))
 
-	m.tail = startTail(m.ctx(), m.client, msg.nextID)
+	m.tail = startTail(m.session.ctx(), m.client, m.session.topic, msg.nextID)
 
-	return waitTailCmd(m.tail)
+	return m.send(waitTailCmd(m.tail))
 }
 
 func (m *Model) handleTail(msg tailMsg) tea.Cmd {
 	if msg.event.err != nil {
 		m.append(eventLine(&m.styles, &m.styles.err, time.Now(), "tail: "+reason(msg.event.err)))
 
-		return waitTailCmd(m.tail)
+		return m.send(waitTailCmd(m.tail))
 	}
 
 	m.received++
 	m.window++
 	m.append(recordLine(&m.styles, msg.event.record, time.Now()))
 
-	return waitTailCmd(m.tail)
+	return m.send(waitTailCmd(m.tail))
 }
 
 func (m *Model) handleKey(msg tea.KeyPressMsg) tea.Cmd {
@@ -524,10 +598,13 @@ func (m *Model) launch(kind commandKind) tea.Cmd {
 	if kind == cmdReconcile {
 		m.status = status{text: "reconciling cache…", level: statusBusy}
 
-		return reconcileCmd(m.ctx(), m.client)
+		return m.send(reconcileCmd(m.ctx(), m.client, m.session.topic))
 	}
 
 	m.form = newForm(kind, &m.styles, m.formWidth())
+	if kind != cmdTopic {
+		m.form.title = withTopic(m.form.title, m.session.topic)
+	}
 	m.status = status{text: "awaiting input", level: statusIdle}
 
 	return nil
@@ -549,12 +626,12 @@ func (m *Model) submit() tea.Cmd {
 		key, _ := strconv.ParseUint(values[0], 10, 64)
 		m.status = status{text: "appending…", level: statusBusy}
 
-		return addCmd(m.ctx(), m.client, key, values[1])
+		return m.send(addCmd(m.ctx(), m.client, m.session.topic, key, values[1]))
 	case cmdDelete:
 		endID, _ := strconv.ParseUint(values[0], 10, 64)
 		m.status = status{text: "deleting…", level: statusBusy}
 
-		return deleteCmd(m.ctx(), m.client, endID)
+		return m.send(deleteCmd(m.ctx(), m.client, m.session.topic, endID))
 	case cmdFind:
 		// The form checked both; an empty end stays a zero time.
 		now := time.Now()
@@ -562,6 +639,8 @@ func (m *Model) submit() tea.Cmd {
 		end, _, _ := options.ParseTime(values[1], now)
 
 		return m.find(start, end)
+	case cmdTopic:
+		return m.switchTopic(values[0])
 	case cmdReconcile:
 	}
 

@@ -74,7 +74,7 @@ func (m *Model) header() string {
 
 func (m *Model) streamPanel() string {
 	if m.found != nil {
-		return m.styles.panelBox(m.found.title(), m.streamWidthOuter(), m.bodyHeight(), m.zone == zoneStream, m.found.viewer.View())
+		return m.styles.panelBox(m.found.title(m.session.topic), m.streamWidthOuter(), m.bodyHeight(), m.zone == zoneStream, m.found.viewer.View())
 	}
 
 	mode := "PAUSED"
@@ -82,13 +82,13 @@ func (m *Model) streamPanel() string {
 		mode = "LIVE"
 	}
 
-	title := fmt.Sprintf("STREAM ▏ %s ▏ rx %s ▏ %.1f rec/s", mode, humanCount(m.received), m.flux)
+	title := fmt.Sprintf("%s ▏ %s ▏ rx %s ▏ %.1f rec/s", withTopic("STREAM", m.session.topic), mode, humanCount(m.received), m.flux)
 
 	return m.styles.panelBox(title, m.streamWidthOuter(), m.bodyHeight(), m.zone == zoneStream, m.viewer.View())
 }
 
 // title says how many records were found and whether there are more.
-func (r *results) title() string {
+func (r *results) title(topic string) string {
 	state := "end"
 	switch {
 	case r.loading:
@@ -99,7 +99,7 @@ func (r *results) title() string {
 		state = "more [" + keyNextPage + "]"
 	}
 
-	return fmt.Sprintf("FIND ▏ %d records ▏ %s", r.count, state)
+	return fmt.Sprintf("%s ▏ %d records ▏ %s", withTopic(labelFind, topic), r.count, state)
 }
 
 func (m *Model) sidePanel() string {
@@ -112,7 +112,7 @@ func (m *Model) sidePanel() string {
 	info := m.styles.panelBox("INFO ▏ LIVE", outer, infoOuter, false, m.infoBody(inner))
 
 	title, focused := "COMMANDS", m.zone == zoneMenu
-	body := m.menuBody(inner)
+	body := m.menuBody(inner, menuOuter-3)
 	if m.form != nil {
 		title, focused = "COMMANDS ▏ INPUT", true
 		body = m.form.view(&m.styles, inner-2)
@@ -160,7 +160,9 @@ func (m *Model) infoBody(width int) string {
 	)
 }
 
-func (m *Model) menuBody(width int) string {
+// menuBody lists the commands in height rows, without their hints when those do
+// not fit.
+func (m *Model) menuBody(width, height int) string {
 	s := &m.styles
 	rows := make([]string, 0, len(m.menu)*2+1)
 
@@ -171,12 +173,11 @@ func (m *Model) menuBody(width int) string {
 		}
 
 		rows = append(rows,
-			s.accent.Render(marker)+style.Render(fit(item.label, width-5))+s.menuKey.Render("["+item.key+"]"),
-			s.dim.Render(fit("    "+item.hint, width)),
-		)
+			s.accent.Render(marker)+style.Render(fit(item.label, width-5))+s.menuKey.Render("["+item.key+"]"))
+		if height >= len(m.menu)*2 {
+			rows = append(rows, s.dim.Render(fit("    "+item.hint, width)))
+		}
 	}
-
-	rows = append(rows, s.dim.Render(fit("", width)))
 
 	return lipgloss.JoinVertical(lipgloss.Left, rows...)
 }
@@ -215,6 +216,7 @@ func (m *Model) helpBar() string {
 		{keyEnter, "run"},
 		{"a/d/r", "append/delete/reconcile"},
 		{keyFind, "find"},
+		{keyTopic, "topic"},
 		{keyFollow, "follow"},
 		{keyClear, "clear"},
 		{keyQuit, helpQuit},

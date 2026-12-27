@@ -20,7 +20,11 @@ const (
 	cmdDelete
 	cmdReconcile
 	cmdFind
+	cmdTopic
 )
+
+// maxTopicBytes is the longest topic name the server takes.
+const maxTopicBytes = 127
 
 // Command labels, shared by the menu and the form header.
 const (
@@ -28,6 +32,7 @@ const (
 	labelDelete    = "DELETE"
 	labelReconcile = "RECONCILE"
 	labelFind      = "FIND"
+	labelTopic     = "TOPIC"
 )
 
 type menuItem struct {
@@ -43,6 +48,7 @@ func newMenu() []menuItem {
 		{kind: cmdDelete, key: "d", label: labelDelete, hint: "truncate the stream up to an id"},
 		{kind: cmdReconcile, key: "r", label: labelReconcile, hint: "rebuild the in-memory cache"},
 		{kind: cmdFind, key: keyFind, label: labelFind, hint: "read records by write time"},
+		{kind: cmdTopic, key: keyTopic, label: labelTopic, hint: "switch to another topic"},
 	}
 }
 
@@ -54,6 +60,8 @@ type field struct {
 	// lets the field stay empty.
 	isTime   bool
 	optional bool
+	// maxBytes is the longest value the form takes; 0 has no limit.
+	maxBytes int
 	input    textinput.Model
 }
 
@@ -94,6 +102,12 @@ func newForm(kind commandKind, s *styles, width int) *form {
 				{label: "START TIME", placeholder: "1h, 09:00, 2026-01-02 09:00", isTime: true},
 				{label: "END TIME", placeholder: "empty: since start", isTime: true, optional: true},
 			},
+		}
+	case cmdTopic:
+		f = form{
+			kind:   kind,
+			title:  labelTopic,
+			fields: []field{{label: labelTopic, placeholder: "empty: default stream", maxBytes: maxTopicBytes, optional: true}},
 		}
 	case cmdReconcile:
 		return nil
@@ -154,6 +168,10 @@ func (f *form) values() (values []string, err error) {
 		}
 		if value == "" {
 			return nil, fmt.Errorf("%s is required", strings.ToLower(f.fields[i].label))
+		}
+
+		if limit := f.fields[i].maxBytes; limit > 0 && len(value) > limit {
+			return nil, fmt.Errorf("%s must be at most %d bytes", strings.ToLower(f.fields[i].label), limit)
 		}
 
 		if f.fields[i].numeric {

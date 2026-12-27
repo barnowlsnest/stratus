@@ -83,7 +83,8 @@ connection is plaintext. `SIGINT` and `SIGTERM` cancel the in-flight call and sh
 
 Every command takes `--topic` (`-t`), the topic to use; without it, the server's default stream. The
 first `add` or `addfile` to a topic creates it, and the other commands fail with `NOT_FOUND` on one
-that does not exist. The TUI shows only the default stream.
+that does not exist. The TUI starts on the default stream; `t` switches to
+another topic.
 
 ```sh
 stratuscli add --topic orders -k 1 -d "hello world"
@@ -261,9 +262,10 @@ stratuscli --tui --host 127.0.0.1 --port 8000
 │                                               ││  DELETE             [d]│
 │                                               ││  RECONCILE          [r]│
 │                                               ││  FIND               [/]│
+│                                               ││  TOPIC              [t]│
 └───────────────────────────────────────────────┘└────────────────────────┘
 ◆ appended #6 (0 duplicate)                          buf 7/5000 · 23:04:07
-tab focus · ↑↓ select · enter run · / find · f follow · c clear · q quit
+tab focus · ↑↓ select · enter run · / find · t topic · f follow · c clear · q quit
 ```
 
 **Stream viewer** — seeds with the last 200 records, then tails live: new records appear as any
@@ -282,6 +284,12 @@ live stream keeps filling behind them. `n` loads the next page below; the panel 
 rows. `esc` returns to the live stream. If a page fails with `OUT_OF_RANGE` because its records were
 deleted, search again.
 
+**Topic** — `t` asks for a topic name; an empty one is the default stream. The viewer, info panel and
+every command then act on that topic, and the titles show its name. The old topic's live tail stops
+and the viewer starts afresh with the new one's history. The server cannot list its topics, so the name
+has to be typed. A topic that does not exist is reported as such; `APPEND` creates it, so check the name
+first. The result of a write still running at the switch is shown with its topic's name.
+
 **Commands** — `APPEND`, `DELETE` and `FIND` open a small form in the panel; `RECONCILE` runs straight
 away. Outcomes and errors land in the status bar, with the gRPC boilerplate stripped. A successful
 `DELETE` marks the truncation in the viewer and resumes follow, so a paused viewer snaps back to
@@ -294,6 +302,7 @@ what the stream still holds.
 | `enter`            | run the selected command                              |
 | `a` `d` `r`        | append / delete / reconcile without touching the menu |
 | `/`                | find records by write time                            |
+| `t`                | switch to another topic                               |
 | `n`                | next page (results open)                              |
 | `f`                | toggle follow; scrolling or the wheel pauses it       |
 | `G` `end`          | jump back to the newest record and resume following   |

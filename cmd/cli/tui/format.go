@@ -79,6 +79,27 @@ func eventLine(s *styles, style *lipgloss.Style, at time.Time, text string) stri
 		style.Render(text)
 }
 
+// maxTopicCells is how much of a topic name titles show.
+const maxTopicCells = 20
+
+// withTopic adds the topic to a title; the default stream has none.
+func withTopic(title, topic string) string {
+	if topic == "" {
+		return title
+	}
+
+	return title + " ▏ " + ansi.Truncate(sanitize([]byte(topic)), maxTopicCells, "…")
+}
+
+// topicName names a topic in a message.
+func topicName(topic string) string {
+	if topic == "" {
+		return "default stream"
+	}
+
+	return "topic " + sanitize([]byte(topic))
+}
+
 // reason unwraps a gRPC error into the bare server message, so the status bar
 // is not filled with transport boilerplate.
 func reason(err error) string {

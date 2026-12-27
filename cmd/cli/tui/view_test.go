@@ -76,8 +76,18 @@ func (s *ViewSuite) TestPanelsAndMenuRendered() {
 
 	actual := m.View().Content
 
-	for _, expected := range []string{"STREAM", "INFO", "COMMANDS", "APPEND", "DELETE", "RECONCILE", "FIND", "#00004092", "128 per ReadRange"} {
+	for _, expected := range []string{"STREAM", "INFO", "COMMANDS", "APPEND", "DELETE", "RECONCILE", "FIND", "TOPIC", "#00004092", "128 per ReadRange"} {
 		s.Contains(actual, expected)
+	}
+}
+
+// On a terminal too short for the hints every command is still listed.
+func (s *ViewSuite) TestMenuFitsShortTerminal() {
+	actual := s.newModel(100, 24).View().Content
+
+	for _, item := range newMenu() {
+		s.Contains(actual, "["+item.key+"]")
+		s.NotContains(actual, item.hint)
 	}
 }
 
