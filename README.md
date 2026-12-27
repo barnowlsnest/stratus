@@ -342,7 +342,8 @@ No records in the range is an empty response, not an error.
   `start`, `end` and `topic` to get the next page. The first call fixes the last record, so records
   added between pages are not returned.
 - **Token:** opaque; it stays valid across a restart. One that cannot be decoded, or was made for
-  another `start`, `end` or `topic`, is `INVALID_ARGUMENT`, as is an `end` before `start`.
+  another `start`, `end` or `topic`, is `INVALID_ARGUMENT`, as is one changed to lead to records
+  outside the range, or an `end` before `start`.
 - **Deleted between pages:** if the record the next page starts from was deleted, the call is
   `OUT_OF_RANGE`; search again from the start.
 - **The time** is the server's, taken when it writes the record. All new records of one `Add` share

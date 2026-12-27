@@ -128,6 +128,7 @@ last line holds a `next_token`: run the command again with the same `--start-tim
 | `--start-time` | —       | earliest write time, RFC 3339 (required)                                   |
 | `--end-time`   | —       | latest write time, RFC 3339; without it, every record since `--start-time` |
 | `--page-token` | —       | `next_token` of the previous page                                          |
+| `--read-timeout` | `5s`  | longest wait for the page; `0` or less waits without a limit               |
 
 ```sh
 stratuscli find --start-time 2026-01-02T09:00:00Z --end-time 2026-01-02T10:00:00Z

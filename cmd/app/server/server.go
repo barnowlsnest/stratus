@@ -24,6 +24,10 @@ import (
 // ErrShuttingDown ends ReadOffset tails once Shutdown is called.
 var ErrShuttingDown = errors.New("server: shutting down")
 
+// errBadTimeToken refuses a FindByTime token that cannot be decoded, was made
+// for another request, or leads to records outside its time range.
+var errBadTimeToken = status.Error(codes.InvalidArgument, "token is not valid for this request")
+
 var (
 	readOffsetMinTimeout = 61 * time.Millisecond
 	readOffsetMaxTimeout = 24 * time.Hour
@@ -173,7 +177,7 @@ func (s *Server) FindByTime(ctx context.Context, req *stratusv1.FindByTimeReques
 	if req.GetToken() != "" {
 		var ok bool
 		if token, ok = decodeTimeToken(req.GetToken(), start, end, req.GetTopic()); !ok {
-			return nil, status.Error(codes.InvalidArgument, "token is not valid for this request")
+			return nil, errBadTimeToken
 		}
 	}
 
@@ -190,6 +194,12 @@ func (s *Server) FindByTime(ctx context.Context, req *stratusv1.FindByTimeReques
 	}
 	if err != nil {
 		return nil, toStatus(err)
+	}
+
+	// The first page's search returns only records in the range; a token's IDs
+	// come from the client, which may have changed them.
+	if token.NextID > 0 && !allWritten(page.Records, start, end) {
+		return nil, errBadTimeToken
 	}
 
 	resp := &stratusv1.FindByTimeResponse{Records: toTimedRecords(page.Records)}
@@ -482,6 +492,19 @@ func decodeTimeToken(encoded string, start, end time.Time, topic string) (token 
 		token.Start.Equal(start) && token.End.Equal(end) && string(token.Topic) == topic
 
 	return token, ok
+}
+
+// allWritten reports whether every record was written from start to end, both
+// included; a zero end has no upper limit. A record from before write times
+// were stored has a zero one and never was.
+func allWritten(records []*storage.TimedRecord, start, end time.Time) bool {
+	for _, r := range records {
+		if r.WrittenAt.IsZero() || r.WrittenAt.Before(start) || (!end.IsZero() && r.WrittenAt.After(end)) {
+			return false
+		}
+	}
+
+	return true
 }
 
 // timeRange returns the times of a request. A zero end means the request has

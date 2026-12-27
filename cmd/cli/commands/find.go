@@ -1,6 +1,7 @@
 package commands
 
 import (
+	"context"
 	"time"
 
 	"github.com/barnowlsnest/go-logslib/v2/pkg/logger"
@@ -11,10 +12,11 @@ import (
 )
 
 type findOptions struct {
-	StartTime string `name:"start-time" required:"true" usage:"earliest write time, RFC 3339, e.g. 2026-01-02T09:00:00Z"`
-	EndTime   string `name:"end-time" usage:"latest write time, RFC 3339, itself included; empty reads every record since --start-time"`
-	PageToken string `name:"page-token" usage:"next_token of the previous page, used with the same times and topic"`
-	Topic     string `name:"topic" short:"t" usage:"topic to use; empty is the default stream"`
+	StartTime   string        `name:"start-time" required:"true" usage:"earliest write time, RFC 3339, e.g. 2026-01-02T09:00:00Z"`
+	EndTime     string        `name:"end-time" usage:"latest write time, RFC 3339, itself included; empty reads every record since --start-time"`
+	PageToken   string        `name:"page-token" usage:"next_token of the previous page, used with the same times and topic"`
+	ReadTimeout time.Duration `name:"read-timeout" default:"5s" usage:"longest wait for the page; 0 or less waits without a limit (default 5s)"`
+	Topic       string        `name:"topic" short:"t" usage:"topic to use; empty is the default stream"`
 }
 
 func NewFind(client *stratusv1.Client) (*cobra.Command, error) {
@@ -53,6 +55,12 @@ func runFindFunc(client *stratusv1.Client, opts *findOptions, load func() error)
 		end, err := parseTime("end-time", opts.EndTime)
 		if err != nil {
 			return err
+		}
+
+		if opts.ReadTimeout > 0 {
+			var cancel context.CancelFunc
+			ctx, cancel = context.WithTimeout(ctx, opts.ReadTimeout)
+			defer cancel()
 		}
 
 		page, err := client.FindByTime(ctx, start, end, opts.PageToken, stratusv1.WithTopic(opts.Topic))

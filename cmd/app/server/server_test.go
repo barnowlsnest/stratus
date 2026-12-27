@@ -723,6 +723,51 @@ func (s *ServerSuite) TestFindByTimeInvalid() {
 	}
 }
 
+// timelessStream answers every later page with a record from before write times
+// were stored.
+type timelessStream struct {
+	Stream
+}
+
+func (timelessStream) NextByTime(context.Context, uint64, uint64) (stream.TimePage, error) {
+	return stream.TimePage{Records: []*storage.TimedRecord{{Record: storage.Record{ID: 1}}}}, nil
+}
+
+// A token changed to lead to records outside its time range is refused, and
+// none of them are returned.
+func (s *ServerSuite) TestFindByTimeChangedToken() {
+	str, _ := s.timeServer()
+
+	tests := []struct {
+		name     string
+		str      Stream
+		start    time.Time
+		end      time.Time
+		expected codes.Code
+	}{
+		{name: "in range", str: str, start: writeTime, end: writeTime, expected: codes.OK},
+		{name: "in range, no end", str: str, start: writeTime, expected: codes.OK},
+		{name: "written before start", str: str, start: writeTime.Add(1), expected: codes.InvalidArgument},
+		{name: "written after end", str: str, start: writeTime.Add(-2), end: writeTime.Add(-1), expected: codes.InvalidArgument},
+		{name: "no write time", str: timelessStream{}, start: time.Time{}, expected: codes.InvalidArgument},
+	}
+
+	for _, tc := range tests {
+		s.Run(tc.name, func() {
+			token, err := (&timeToken{NextID: 1, EndID: 2, Start: tc.start, End: tc.end}).encode()
+			s.Require().NoError(err)
+			req := &stratusv1api.FindByTimeRequest{Start: timestamppb.New(tc.start), Token: token}
+			if !tc.end.IsZero() {
+				req.End = timestamppb.New(tc.end)
+			}
+
+			actual, err := New(oneTopic{tc.str}).FindByTime(context.Background(), req)
+			s.Equal(tc.expected, status.Code(err))
+			s.Equal(tc.expected == codes.OK, len(actual.GetRecords()) > 0)
+		})
+	}
+}
+
 // The longest token stays within the 512 bytes the README tells clients to add
 // to their receive limit.
 func (s *ServerSuite) TestTimeTokenSize() {

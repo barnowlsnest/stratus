@@ -8,6 +8,8 @@ import (
 
 	"github.com/stretchr/testify/suite"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 	"google.golang.org/grpc/test/bufconn"
 
 	pb "github.com/barnowlsnest/stratus/api/grpc/stratus/v1"
@@ -18,10 +20,22 @@ import (
 type findServer struct {
 	pb.UnimplementedStreamServiceServer
 	req *pb.FindByTimeRequest
+	// left is the time the call had left, 0 without a deadline.
+	left time.Duration
+	// hang makes the server answer only once the call ends.
+	hang bool
 }
 
-func (f *findServer) FindByTime(_ context.Context, req *pb.FindByTimeRequest) (*pb.FindByTimeResponse, error) {
-	f.req = req
+func (f *findServer) FindByTime(ctx context.Context, req *pb.FindByTimeRequest) (*pb.FindByTimeResponse, error) {
+	f.req, f.left = req, 0
+	if deadline, ok := ctx.Deadline(); ok {
+		f.left = time.Until(deadline)
+	}
+	if f.hang {
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}
+
 	return &pb.FindByTimeResponse{Records: []*pb.TimedRecord{{Id: 1}}, NextToken: "next"}, nil
 }
 
@@ -31,6 +45,25 @@ type FindSuite struct {
 
 func TestFindSuite(t *testing.T) {
 	suite.Run(t, new(FindSuite))
+}
+
+// serve starts srv over an in-memory connection and returns a client of it.
+func (s *FindSuite) serve(srv *findServer) *stratusv1.Client {
+	s.T().Helper()
+
+	lis := bufconn.Listen(1 << 20)
+	grpcServer := grpc.NewServer()
+	pb.RegisterStreamServiceServer(grpcServer, srv)
+	go func() { _ = grpcServer.Serve(lis) }()
+	client, err := stratusv1.Dial("passthrough:///bufnet", stratusv1.WithInsecure(),
+		grpc.WithContextDialer(func(ctx context.Context, _ string) (net.Conn, error) { return lis.DialContext(ctx) }))
+	s.Require().NoError(err)
+	s.T().Cleanup(func() {
+		_ = client.Close()
+		grpcServer.Stop()
+	})
+
+	return client
 }
 
 // The find command sends its times and token, and refuses a missing or bad time
@@ -56,15 +89,7 @@ func (s *FindSuite) TestFind() {
 	}
 
 	srv := &findServer{}
-	lis := bufconn.Listen(1 << 20)
-	grpcServer := grpc.NewServer()
-	pb.RegisterStreamServiceServer(grpcServer, srv)
-	go func() { _ = grpcServer.Serve(lis) }()
-	defer grpcServer.Stop()
-	client, err := stratusv1.Dial("passthrough:///bufnet", stratusv1.WithInsecure(),
-		grpc.WithContextDialer(func(ctx context.Context, _ string) (net.Conn, error) { return lis.DialContext(ctx) }))
-	s.Require().NoError(err)
-	defer func() { _ = client.Close() }()
+	client := s.serve(srv)
 
 	for _, tc := range tests {
 		s.Run(tc.name, func() {
@@ -88,6 +113,42 @@ func (s *FindSuite) TestFind() {
 				s.Nil(srv.req.GetEnd())
 			} else {
 				s.True(srv.req.GetEnd().AsTime().Equal(tc.expectedEnd))
+			}
+		})
+	}
+}
+
+// The find command gives up after --read-timeout, 5s by default; 0 has no limit.
+func (s *FindSuite) TestFindTimeout() {
+	tests := []struct {
+		name         string
+		args         []string
+		hang         bool
+		expectedLeft time.Duration
+		expectedCode codes.Code
+	}{
+		{name: "default", expectedLeft: 5 * time.Second},
+		{name: "one minute", args: []string{"--read-timeout", "1m"}, expectedLeft: time.Minute},
+		{name: "no limit", args: []string{"--read-timeout", "0"}},
+		{name: "server does not answer", args: []string{"--read-timeout", "50ms"}, hang: true, expectedCode: codes.DeadlineExceeded},
+	}
+
+	for _, tc := range tests {
+		s.Run(tc.name, func() {
+			srv := &findServer{hang: tc.hang}
+			cmd, err := NewFind(s.serve(srv))
+			s.Require().NoError(err)
+			cmd.SilenceErrors, cmd.SilenceUsage = true, true
+			cmd.SetArgs(append([]string{"--start-time", "2026-01-02T09:00:00Z"}, tc.args...))
+
+			// Without the command's own limit the call ends as CANCELED instead.
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			defer time.AfterFunc(5*time.Second, cancel).Stop()
+
+			s.Equal(tc.expectedCode, status.Code(cmd.ExecuteContext(ctx)))
+			if !tc.hang {
+				s.InDelta(tc.expectedLeft, srv.left, float64(3*time.Second))
 			}
 		})
 	}
