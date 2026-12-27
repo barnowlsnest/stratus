@@ -11,7 +11,7 @@ import (
 // panic, and fails the stream as a failed feed does: an Add made then, and
 // every Add after it, return ErrFeedStopped.
 func (s *LifecycleSuite) TestCacheLoopPanic() {
-	f := s.newFixture(2, 1)
+	f := s.newFixture(0, 1)
 	f.stream.beforeCache = func([]*storage.Record) { panic("cache boom") }
 
 	startErr := s.startAsync(context.Background(), f.stream)
