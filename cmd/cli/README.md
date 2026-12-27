@@ -119,20 +119,33 @@ stratuscli get -s 1 -e 5
 ### find
 
 Reads one page of the records written from `--start-time` to `--end-time`, both included. If there are more, the
-last line holds a `next_token`: run the command again with the same `--start-time`,
-`--end-time` and `--topic`, and `--page-token`, for the next page.
+last line holds a `next_token` with the `start_time` and `end_time` it belongs to: run the command
+again with those, the same `--topic`, and `--page-token`, for the next page.
+
+Both times can be written as:
+
+| Value                  | Meaning                                    |
+|------------------------|--------------------------------------------|
+| `1h`, `30m`            | that long ago                              |
+| `09:00`                | today at 09:00                             |
+| `2026-01-02`           | that day at 00:00                          |
+| `2026-01-02 09:00`     | that day at 09:00                          |
+| `2026-01-02T09:00:00Z` | RFC 3339, with its own time zone           |
+
+All but the last are in your computer's time zone, which in the Docker image is UTC unless you set
+`TZ`. `1h` and `09:00` mean another time later, so they are refused with `--page-token`.
 
 | Flag           | Default | Meaning                                                                    |
 |----------------|---------|----------------------------------------------------------------------------|
-| `--start-time` | —       | earliest write time, RFC 3339 (required)                                   |
-| `--end-time`   | —       | latest write time, RFC 3339; without it, every record since `--start-time` |
+| `--start-time` | —       | earliest write time (required)                                             |
+| `--end-time`   | —       | latest write time; without it, every record since `--start-time` |
 | `--page-token` | —       | `next_token` of the previous page                                          |
 | `--read-timeout` | `5s`  | longest wait for the page; `0` or less waits without a limit               |
 
 ```sh
 stratuscli find --start-time 2026-01-02T09:00:00Z --end-time 2026-01-02T10:00:00Z
 {"level":"INFO","message":"record","id":1,"written_at":"2026-01-02T09:00:00.000000005Z","data":"hello"}
-{"level":"INFO","message":"more records","next_token":"eyJuZXh0X2lkIjoy..."}
+{"level":"INFO","message":"more records","next_token":"eyJuZXh0X2lkIjoy...","start_time":"2026-01-02T09:00:00Z","end_time":"2026-01-02T10:00:00Z"}
 ```
 
 ### offset
@@ -262,7 +275,7 @@ stream under it.
 held, cache and WAL counts, the cache-vs-disk split, throughput and the last sync time. The header
 shows link state; a lost connection is reported in the viewer and the indicator turns red.
 
-**Find** — `/` asks for a start time and an end time in RFC 3339; an empty end reads every record
+**Find** — `/` asks for a start time and an end time, in the formats of [`find`](#find); an empty end reads every record
 since the start. The records found take the viewer's place, with their write time in UTC, while the
 live stream keeps filling behind them. `n` loads the next page below; the panel keeps the newest 5,000
 rows. `esc` returns to the live stream. If a page fails with `OUT_OF_RANGE` because its records were

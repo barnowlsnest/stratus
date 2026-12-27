@@ -176,7 +176,8 @@ func timedPage(first uint64, count int, token string) stratusv1.TimePage {
 
 const findStart = "2026-01-02T09:00:00Z"
 
-// The find form needs a start and takes an empty end; both must be RFC 3339.
+// The find form needs a start and takes an empty end; both must be times
+// options.ParseTime reads.
 func (s *ViewSuite) TestFindForm() {
 	cases := []struct {
 		name     string
@@ -187,8 +188,8 @@ func (s *ViewSuite) TestFindForm() {
 		{name: "since start", start: findStart},
 		{name: "range", start: findStart, end: "2026-01-02T12:00:00+02:00"},
 		{name: "no start", expected: "start time is required"},
-		{name: "bad start", start: "9am", expected: "start time must be an RFC 3339 time"},
-		{name: "bad end", start: findStart, end: "10am", expected: "end time must be an RFC 3339 time"},
+		{name: "bad start", start: "9am", expected: "start time: " + options.ErrTimeFormat.Error()},
+		{name: "bad end", start: findStart, end: "10am", expected: "end time: " + options.ErrTimeFormat.Error()},
 	}
 
 	for _, tc := range cases {
@@ -336,4 +337,23 @@ func (s *ViewSuite) TestFindFrameFitsTerminal() {
 			s.Contains(m.View().Content, "#00000100")
 		})
 	}
+}
+
+// A short time in the form is turned into a time once: every page of the search
+// uses the same one.
+func (s *ViewSuite) TestFindShortTime() {
+	m := s.newModel(120, 32)
+	press(m, keyFind)
+	m.form.fields[0].input.SetValue("1h")
+	m.form.fields[1].input.SetValue("30m")
+	press(m, keyEnter)
+	s.Require().NotNil(m.found)
+
+	start := m.found.start
+	s.WithinDuration(time.Now().Add(-time.Hour), start, time.Minute)
+	s.Equal(30*time.Minute, m.found.end.Sub(start))
+
+	m.Update(findMsg{found: m.found, page: timedPage(1, 2, "next")})
+	press(m, keyNextPage)
+	s.Equal(start, m.found.start)
 }

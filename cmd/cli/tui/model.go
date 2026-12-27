@@ -557,8 +557,9 @@ func (m *Model) submit() tea.Cmd {
 		return deleteCmd(m.ctx(), m.client, endID)
 	case cmdFind:
 		// The form checked both; an empty end stays a zero time.
-		start, _ := time.Parse(time.RFC3339, values[0])
-		end, _ := time.Parse(time.RFC3339, values[1])
+		now := time.Now()
+		start, _, _ := options.ParseTime(values[0], now)
+		end, _, _ := options.ParseTime(values[1], now)
 
 		return m.find(start, end)
 	case cmdReconcile:

@@ -9,6 +9,8 @@ import (
 	"charm.land/bubbles/v2/textinput"
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
+
+	"github.com/barnowlsnest/stratus/cmd/cli/options"
 )
 
 type commandKind int
@@ -48,7 +50,7 @@ type field struct {
 	label       string
 	placeholder string
 	numeric     bool
-	// isTime makes the form refuse anything but an RFC 3339 time, and optional
+	// isTime makes the form refuse what options.ParseTime does, and optional
 	// lets the field stay empty.
 	isTime   bool
 	optional bool
@@ -89,7 +91,7 @@ func newForm(kind commandKind, s *styles, width int) *form {
 			kind:  kind,
 			title: labelFind,
 			fields: []field{
-				{label: "START TIME", placeholder: "2026-01-02T09:00:00Z", isTime: true},
+				{label: "START TIME", placeholder: "1h, 09:00, 2026-01-02 09:00", isTime: true},
 				{label: "END TIME", placeholder: "empty: since start", isTime: true, optional: true},
 			},
 		}
@@ -161,8 +163,8 @@ func (f *form) values() (values []string, err error) {
 		}
 
 		if f.fields[i].isTime {
-			if _, err = time.Parse(time.RFC3339, value); err != nil {
-				return nil, fmt.Errorf("%s must be an RFC 3339 time", strings.ToLower(f.fields[i].label))
+			if _, _, err = options.ParseTime(value, time.Now()); err != nil {
+				return nil, fmt.Errorf("%s: %w", strings.ToLower(f.fields[i].label), err)
 			}
 		}
 

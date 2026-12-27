@@ -4,12 +4,15 @@ import (
 	"fmt"
 	"reflect"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/barnowlsnest/go-configlib/v2/pkg/configs"
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 	"github.com/spf13/viper"
+
+	"github.com/barnowlsnest/stratus/cmd/cli/options"
 )
 
 // Tags of the option structs. name and default are go-configlib's own; the
@@ -77,15 +80,21 @@ func parseUint(name, value string) (uint64, error) {
 	return n, nil
 }
 
-// parseTime parses the value of an RFC 3339 flag; an empty one is a zero time.
-func parseTime(name, value string) (time.Time, error) {
+// parseTime parses the value of a time flag (see options.ParseTime); an empty
+// one is a zero time. With fixed set it refuses a value that means another time
+// on every call.
+func parseTime(name, value string, fixed bool) (time.Time, error) {
 	if value == "" {
 		return time.Time{}, nil
 	}
 
-	at, err := time.Parse(time.RFC3339, value)
+	at, relative, err := options.ParseTime(value, time.Now())
 	if err != nil {
-		return time.Time{}, fmt.Errorf("invalid --%s %q: must be an RFC 3339 time like 2026-01-02T09:00:00Z", name, value)
+		return time.Time{}, fmt.Errorf("invalid --%s %q: %w", name, value, err)
+	}
+	if fixed && relative {
+		return time.Time{}, fmt.Errorf(
+			"invalid --%s %q: with --page-token use the %s printed with the token", name, value, strings.ReplaceAll(name, "-", "_"))
 	}
 
 	return at, nil

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"time"
 
 	"github.com/barnowlsnest/go-configlib/v2/pkg/configs"
 	"github.com/spf13/pflag"
@@ -59,6 +60,33 @@ func Load() (opts *Options, globalFlags *pflag.FlagSet, err error) {
 	}
 
 	return &cfg, globalFlags, nil
+}
+
+// ErrTimeFormat is returned by ParseTime for a value in none of its formats.
+var ErrTimeFormat = errors.New("use 1h, 09:00, 2026-01-02, 2026-01-02 09:00 or RFC 3339 like 2026-01-02T09:00:00Z")
+
+// ParseTime reads a time typed by the user: a duration such as 1h, which is
+// that long before now, a time of today, a date, a date with a time, or RFC
+// 3339. All but the last are in now's time zone. relative is true for the first
+// two, which mean another time when read later.
+func ParseTime(value string, now time.Time) (at time.Time, relative bool, err error) {
+	if ago, err := time.ParseDuration(value); err == nil && ago >= 0 {
+		return now.Add(-ago), true, nil
+	}
+
+	if clock, err := time.Parse("15:04", value); err == nil {
+		year, month, day := now.Date()
+
+		return time.Date(year, month, day, clock.Hour(), clock.Minute(), 0, 0, now.Location()), true, nil
+	}
+
+	for _, layout := range []string{time.RFC3339, "2006-01-02 15:04", time.DateOnly} {
+		if at, err := time.ParseInLocation(layout, value, now.Location()); err == nil {
+			return at, false, nil
+		}
+	}
+
+	return time.Time{}, false, ErrTimeFormat
 }
 
 func (o *Options) Config() *configs.Config {

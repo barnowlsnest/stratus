@@ -13,6 +13,7 @@ import (
 	"google.golang.org/grpc/test/bufconn"
 
 	pb "github.com/barnowlsnest/stratus/api/grpc/stratus/v1"
+	"github.com/barnowlsnest/stratus/cmd/cli/options"
 	"github.com/barnowlsnest/stratus/pkg/stratusv1"
 )
 
@@ -84,10 +85,14 @@ func (s *FindSuite) TestFind() {
 			expectedEnd: nineAt.Add(time.Hour + 500*time.Millisecond)},
 		{name: "next page", args: []string{"--start-time", nine, "--page-token", "abc"}, expectedToken: "abc"},
 		{name: "no start", expectedErr: "start"},
+		{name: "next page from a duration", args: []string{"--start-time", "1h", "--page-token", "abc"},
+			expectedErr: `invalid --start-time "1h": with --page-token use the start_time printed with the token`},
+		{name: "next page to a time of today", args: []string{"--start-time", nine, "--end-time", "09:00", "--page-token", "abc"},
+			expectedErr: `invalid --end-time "09:00": with --page-token use the end_time printed with the token`},
 		{name: "bad start", args: []string{"--start-time", "9am"},
-			expectedErr: `invalid --start-time "9am": must be an RFC 3339 time like 2026-01-02T09:00:00Z`},
+			expectedErr: `invalid --start-time "9am": ` + options.ErrTimeFormat.Error()},
 		{name: "bad end", args: []string{"--start-time", nine, "--end-time", "10am"},
-			expectedErr: `invalid --end-time "10am": must be an RFC 3339 time like 2026-01-02T09:00:00Z`},
+			expectedErr: `invalid --end-time "10am": ` + options.ErrTimeFormat.Error()},
 	}
 
 	srv := &findServer{}
@@ -154,4 +159,16 @@ func (s *FindSuite) TestFindTimeout() {
 			}
 		})
 	}
+}
+
+// The find command takes the short times too.
+func (s *FindSuite) TestFindShortTime() {
+	srv := &findServer{}
+	cmd, err := NewFind(s.serve(srv))
+	s.Require().NoError(err)
+	cmd.SetArgs([]string{"--start-time", "1h", "--end-time", "30m"})
+
+	s.Require().NoError(cmd.ExecuteContext(context.Background()))
+	s.WithinDuration(time.Now().Add(-time.Hour), srv.req.GetStart().AsTime(), time.Minute)
+	s.WithinDuration(time.Now().Add(-30*time.Minute), srv.req.GetEnd().AsTime(), time.Minute)
 }
