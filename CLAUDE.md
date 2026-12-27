@@ -195,7 +195,7 @@ records, wherever they are read from.
 
 `FindByTime` returns the records written from `start` to `end` (both included), one page per call.
 `storage.FindTimeRange` turns the times into the first and last ID with the binary search `restoreKeys`
-also uses (`firstWrittenSince`); the page token (`timeToken` in `cmd/app/server/findbytime.go`) carries
+also uses (`firstWrittenSince`); the page token (`timeToken` in `cmd/app/server/server.go`) carries
 the next and last ID, the times and the topic, so later pages do not search. `storage.ReadTimed` reads
 from the WAL, since cached records hold no write time, and returns `ErrOutOfBounds` rather than leave out a
 record deleted after the first page began. A page is bounded by `max_range_records` and `max_read_bytes`.
@@ -207,7 +207,8 @@ record deleted after the first page began. A page is bounded by `max_range_recor
 - Durations cross the API as `google.protobuf.Duration` (`durationpb`) and `time.Duration` in the
   client DTOs — never a bare nanosecond integer.
 - Every binary in `cmd/` takes its settings from a tagged struct resolved by `go-configlib` (flag, then
-  uppercased env var, then default). Only the flags of `stratuscli`'s subcommands are defined by hand.
+  uppercased env var, then default). `stratuscli`'s subcommands do so through `bindOptions`, which adds the
+  short flags and required checks go-configlib lacks; IDs are string fields, as it has no `uint64`.
 - Dependencies are constructor options (`storage.WithWAL`, `stream.WithCache`, …), validated in `New`.
 - `golangci-lint` runs with `--fix` and enables `funlen`, `gocyclo`, `dupl`, `lll`, `gosec` among
   others — keep functions under 100 lines and lines under 150 chars.

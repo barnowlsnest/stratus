@@ -8,32 +8,40 @@ import (
 	"github.com/barnowlsnest/stratus/pkg/stratusv1"
 )
 
-func NewInfo(client *stratusv1.Client) *cobra.Command {
+type infoOptions struct {
+	Topic string `name:"topic" usage:"topic to use; empty is the default stream"`
+}
+
+func NewInfo(client *stratusv1.Client) (*cobra.Command, error) {
 	infoCmd := &cobra.Command{
 		Use:     "info",
 		Short:   "Info about the stream",
 		Aliases: []string{"i"},
 		Args:    cobra.NoArgs,
-		RunE:    runInfoFunc(client),
 	}
-	addTopicFlag(infoCmd)
 
-	return infoCmd
+	opts := new(infoOptions)
+	load, err := bindOptions(infoCmd, opts)
+	if err != nil {
+		return nil, err
+	}
+	infoCmd.RunE = runInfoFunc(client, opts, load)
+
+	return infoCmd, nil
 }
 
-func runInfoFunc(client *stratusv1.Client) func(cmd *cobra.Command, args []string) error {
+func runInfoFunc(client *stratusv1.Client, opts *infoOptions, load func() error) func(cmd *cobra.Command, args []string) error {
 	return func(cmd *cobra.Command, args []string) error {
 		ctx := cmd.Context()
 		if err := ctx.Err(); err != nil {
 			return err
 		}
 
-		topic, err := topicOption(cmd)
-		if err != nil {
+		if err := load(); err != nil {
 			return err
 		}
 
-		res, err := client.GetStreamInfo(ctx, topic)
+		res, err := client.GetStreamInfo(ctx, stratusv1.WithTopic(opts.Topic))
 		if err != nil {
 			return err
 		}

@@ -10,57 +10,53 @@ import (
 	"github.com/barnowlsnest/stratus/pkg/stratusv1"
 )
 
+type offsetOptions struct {
+	StartID     string        `name:"start-id" usage:"id of the first record to read"`
+	MaxRecords  string        `name:"max-records" usage:"maximum number of records to read before exiting"`
+	ReadTimeout time.Duration `name:"read-timeout" default:"5s" usage:"maximum duration to wait for new records before exiting (default 5s)"`
+	Topic       string        `name:"topic" usage:"topic to use; empty is the default stream"`
+}
+
 func NewOffset(client *stratusv1.Client) (*cobra.Command, error) {
 	tailCmd := &cobra.Command{
 		Use:     "offset",
 		Short:   "Tail the stream",
 		Aliases: []string{},
 		Args:    cobra.NoArgs,
-		RunE:    runOffsetFunc(client),
 	}
-	addTopicFlag(tailCmd)
 
-	tailCmd.Flags().Uint64P(flagStartID, "s", 0, "id of the first record to read")
-	tailCmd.Flags().Uint64P(flagMaxRecords, "m", 0, "maximum number of records to read before exiting")
-	tailCmd.Flags().Duration(flagReadTimeout, 5*time.Second, "maximum duration to wait for new records before exiting")
-	if err := tailCmd.MarkFlagRequired(flagStartID); err != nil {
+	opts := new(offsetOptions)
+	load, err := bindOptions(tailCmd, opts, flagStartID, flagMaxRecords)
+	if err != nil {
 		return nil, err
 	}
-	if err := tailCmd.MarkFlagRequired(flagMaxRecords); err != nil {
-		return nil, err
-	}
+	tailCmd.RunE = runOffsetFunc(client, opts, load)
 
 	return tailCmd, nil
 }
 
-func runOffsetFunc(client *stratusv1.Client) func(cmd *cobra.Command, args []string) error {
+func runOffsetFunc(client *stratusv1.Client, opts *offsetOptions, load func() error) func(cmd *cobra.Command, args []string) error {
 	return func(cmd *cobra.Command, args []string) error {
 		ctx := cmd.Context()
 		if err := ctx.Err(); err != nil {
 			return err
 		}
 
-		topic, err := topicOption(cmd)
+		if err := load(); err != nil {
+			return err
+		}
+
+		startID, err := parseUint(flagStartID, opts.StartID)
 		if err != nil {
 			return err
 		}
 
-		startID, err := cmd.Flags().GetUint64(flagStartID)
+		maxRecords, err := parseUint(flagMaxRecords, opts.MaxRecords)
 		if err != nil {
 			return err
 		}
 
-		maxRecords, err := cmd.Flags().GetUint64(flagMaxRecords)
-		if err != nil {
-			return err
-		}
-
-		t, err := cmd.Flags().GetDuration(flagReadTimeout)
-		if err != nil {
-			return err
-		}
-
-		tail, err := client.ReadOffset(ctx, startID, maxRecords, t, topic)
+		tail, err := client.ReadOffset(ctx, startID, maxRecords, opts.ReadTimeout, stratusv1.WithTopic(opts.Topic))
 		if err != nil {
 			return err
 		}

@@ -46,13 +46,13 @@ func (s *FindSuite) TestFind() {
 		expectedEnd   time.Time
 		expectedToken string
 	}{
-		{name: "since start", args: []string{"--start", nine}},
-		{name: "range in another zone", args: []string{"--start", nine, "--end", "2026-01-02T12:00:00.5+02:00"},
+		{name: "since start", args: []string{"--start-time", nine}},
+		{name: "range in another zone", args: []string{"--start-time", nine, "--end-time", "2026-01-02T12:00:00.5+02:00"},
 			expectedEnd: nineAt.Add(time.Hour + 500*time.Millisecond)},
-		{name: "next page", args: []string{"--start", nine, "--token", "abc"}, expectedToken: "abc"},
+		{name: "next page", args: []string{"--start-time", nine, "--page-token", "abc"}, expectedToken: "abc"},
 		{name: "no start", expectedErr: "start"},
-		{name: "bad start", args: []string{"--start", "9am"}, expectedErr: "invalid --start"},
-		{name: "bad end", args: []string{"--start", nine, "--end", "10am"}, expectedErr: "invalid --end"},
+		{name: "bad start", args: []string{"--start-time", "9am"}, expectedErr: "invalid --start-time"},
+		{name: "bad end", args: []string{"--start-time", nine, "--end-time", "10am"}, expectedErr: "invalid --end-time"},
 	}
 
 	srv := &findServer{}

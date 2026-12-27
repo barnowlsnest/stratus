@@ -81,7 +81,8 @@ connection is plaintext. `SIGINT` and `SIGTERM` cancel the in-flight call and sh
 | `delete`    | `d`, `del`           | delete the records before an id                   |
 | `reconcile` | `re`, `rec`          | rebuild the in-memory cache from the WAL          |
 
-Every command takes `--topic` (`-t`), the topic to use; without it, the server's default stream. The
+Every command takes `--topic` (`-t`), the topic to use, or reads it from the `TOPIC` environment
+variable; without either, it uses the server's default stream. The
 first `add` or `addfile` to a topic creates it, and the other commands fail with `NOT_FOUND` on one
 that does not exist. The TUI shows only the default stream.
 
@@ -118,18 +119,18 @@ stratuscli get -s 1 -e 5
 
 ### find
 
-Reads one page of the records written from `--start` to `--end`, both included. If there are more, the
-last line holds a `next_token`: run the command again with the same `--start`, `--end` and `--topic`,
-and `--token`, for the next page.
+Reads one page of the records written from `--start-time` to `--end-time`, both included. If there are more, the
+last line holds a `next_token`: run the command again with the same `--start-time`,
+`--end-time` and `--topic`, and `--page-token`, for the next page.
 
-| Flag      | Default | Meaning                                                             |
-|-----------|---------|---------------------------------------------------------------------|
-| `--start` | —       | earliest write time, RFC 3339 (required)                            |
-| `--end`   | —       | latest write time, RFC 3339; without it, every record since `--start` |
-| `--token` | —       | `next_token` of the previous page                                   |
+| Flag           | Default | Meaning                                                                    |
+|----------------|---------|----------------------------------------------------------------------------|
+| `--start-time` | —       | earliest write time, RFC 3339 (required)                                   |
+| `--end-time`   | —       | latest write time, RFC 3339; without it, every record since `--start-time` |
+| `--page-token` | —       | `next_token` of the previous page                                          |
 
 ```sh
-stratuscli find --start 2026-01-02T09:00:00Z --end 2026-01-02T10:00:00Z
+stratuscli find --start-time 2026-01-02T09:00:00Z --end-time 2026-01-02T10:00:00Z
 {"level":"INFO","message":"record","id":1,"written_at":"2026-01-02T09:00:00.000000005Z","data":"hello"}
 {"level":"INFO","message":"more records","next_token":"eyJuZXh0X2lkIjoy..."}
 ```
