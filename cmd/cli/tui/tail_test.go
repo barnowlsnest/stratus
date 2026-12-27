@@ -28,7 +28,7 @@ func (s *SeedSuite) TestTailReportsReadError() {
 
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
-			events := startTail(ctx, client, 1)
+			events := startTail(ctx, client, "", 1)
 
 			actualIDs := []uint64{}
 			deadline := time.After(5 * time.Second)

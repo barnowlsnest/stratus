@@ -25,10 +25,10 @@ type tailEvent struct {
 	err    error
 }
 
-// startTail follows the stream from startID and emits every record it sees
+// startTail follows topic from startID and emits every record it sees
 // until ctx is done. It resubscribes when a subscription ends and rewinds the
 // cursor to the first surviving record when the stream is truncated under it.
-func startTail(ctx context.Context, client *stratusv1.Client, startID uint64) <-chan tailEvent {
+func startTail(ctx context.Context, client *stratusv1.Client, topic string, startID uint64) <-chan tailEvent {
 	events := make(chan tailEvent)
 
 	go func() {
@@ -40,7 +40,7 @@ func startTail(ctx context.Context, client *stratusv1.Client, startID uint64) <-
 		}
 
 		for ctx.Err() == nil {
-			err := follow(ctx, client, events, &nextID)
+			err := follow(ctx, client, topic, events, &nextID)
 			if ctx.Err() != nil {
 				return
 			}
@@ -54,7 +54,7 @@ func startTail(ctx context.Context, client *stratusv1.Client, startID uint64) <-
 				return
 			}
 
-			nextID = rewind(ctx, client, nextID)
+			nextID = rewind(ctx, client, topic, nextID)
 		}
 	}()
 
@@ -63,8 +63,10 @@ func startTail(ctx context.Context, client *stratusv1.Client, startID uint64) <-
 
 // follow runs one ReadOffset from *nextID, emits its records, moves *nextID
 // past each one, and returns why the read ended: nil after a normal end.
-func follow(ctx context.Context, client *stratusv1.Client, events chan<- tailEvent, nextID *uint64) error {
-	tail, err := client.ReadOffset(ctx, *nextID, tailBatch, tailTimeout)
+func follow(
+	ctx context.Context, client *stratusv1.Client, topic string, events chan<- tailEvent, nextID *uint64,
+) error {
+	tail, err := client.ReadOffset(ctx, *nextID, tailBatch, tailTimeout, stratusv1.WithTopic(topic))
 	if err != nil {
 		return err
 	}
@@ -101,11 +103,11 @@ func pause(ctx context.Context, d time.Duration) bool {
 }
 
 // rewind clamps the cursor to the range the stream currently holds.
-func rewind(ctx context.Context, client *stratusv1.Client, nextID uint64) uint64 {
+func rewind(ctx context.Context, client *stratusv1.Client, topic string, nextID uint64) uint64 {
 	callCtx, cancel := context.WithTimeout(ctx, callTimeout)
 	defer cancel()
 
-	info, err := client.GetStreamInfo(callCtx)
+	info, err := client.GetStreamInfo(callCtx, stratusv1.WithTopic(topic))
 	if err != nil {
 		return nextID
 	}

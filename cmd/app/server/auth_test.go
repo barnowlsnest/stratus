@@ -4,6 +4,7 @@ import (
 	"context"
 	"net"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/suite"
 	"google.golang.org/grpc"
@@ -91,6 +92,14 @@ func (fakeStream) Get(context.Context, uint64, uint64, []*storage.Record) ([]*st
 
 func (fakeStream) GetBatch(context.Context, uint64, uint64, []*storage.Record) ([]*storage.Record, error) {
 	return nil, nil
+}
+
+func (fakeStream) FindByTime(context.Context, time.Time, time.Time) (stream.TimePage, error) {
+	return stream.TimePage{}, nil
+}
+
+func (fakeStream) NextByTime(context.Context, uint64, uint64) (stream.TimePage, error) {
+	return stream.TimePage{}, nil
 }
 
 func (fakeStream) Del(context.Context, uint64) (stream.DelResult, error) {

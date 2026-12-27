@@ -2,6 +2,8 @@ package server
 
 import (
 	"context"
+	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"sync"
 	"time"
@@ -11,6 +13,7 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/durationpb"
+	"google.golang.org/protobuf/types/known/timestamppb"
 
 	stratusv1 "github.com/barnowlsnest/stratus/api/grpc/stratus/v1"
 	"github.com/barnowlsnest/stratus/internal/storage"
@@ -20,6 +23,10 @@ import (
 
 // ErrShuttingDown ends ReadOffset tails once Shutdown is called.
 var ErrShuttingDown = errors.New("server: shutting down")
+
+// errBadTimeToken refuses a FindByTime token that cannot be decoded, was made
+// for another request, or leads to records outside its time range.
+var errBadTimeToken = status.Error(codes.InvalidArgument, "token is not valid for this request")
 
 var (
 	readOffsetMinTimeout = 61 * time.Millisecond
@@ -49,6 +56,8 @@ type (
 		Add(ctx context.Context, records []*storage.Record) (stream.AddResult, error)
 		Get(ctx context.Context, fromID, toID uint64, dst []*storage.Record) ([]*storage.Record, error)
 		GetBatch(ctx context.Context, fromID, toID uint64, dst []*storage.Record) ([]*storage.Record, error)
+		FindByTime(ctx context.Context, start, end time.Time) (stream.TimePage, error)
+		NextByTime(ctx context.Context, nextID, endID uint64) (stream.TimePage, error)
 		Del(ctx context.Context, upTo uint64) (stream.DelResult, error)
 		Info() stream.Info
 		FirstID() uint64
@@ -152,6 +161,56 @@ func (s *Server) ReadRange(ctx context.Context, req *stratusv1.ReadRangeRequest)
 	}
 
 	return &stratusv1.ReadResponse{Records: toOutputRecords(records)}, nil
+}
+
+// FindByTime returns one page of the records written in a time range. The
+// first call searches for the range's first and last IDs; the token carries
+// them, so later pages do not search and records added meanwhile are not in
+// them.
+func (s *Server) FindByTime(ctx context.Context, req *stratusv1.FindByTimeRequest) (*stratusv1.FindByTimeResponse, error) {
+	start, end, err := timeRange(req)
+	if err != nil {
+		return nil, err
+	}
+
+	var token timeToken
+	if req.GetToken() != "" {
+		var ok bool
+		if token, ok = decodeTimeToken(req.GetToken(), start, end, req.GetTopic()); !ok {
+			return nil, errBadTimeToken
+		}
+	}
+
+	str, err := s.topics.Get(req.GetTopic())
+	if err != nil {
+		return nil, toStatus(err)
+	}
+
+	var page stream.TimePage
+	if token.NextID > 0 {
+		page, err = str.NextByTime(ctx, token.NextID, token.EndID)
+	} else {
+		page, err = str.FindByTime(ctx, start, end)
+	}
+	if err != nil {
+		return nil, toStatus(err)
+	}
+
+	// The first page's search returns only records in the range; a token's IDs
+	// come from the client, which may have changed them.
+	if token.NextID > 0 && !allWritten(page.Records, start, end) {
+		return nil, errBadTimeToken
+	}
+
+	resp := &stratusv1.FindByTimeResponse{Records: toTimedRecords(page.Records)}
+	if page.NextID > 0 {
+		next := timeToken{NextID: page.NextID, EndID: page.EndID, Start: start, End: end, Topic: []byte(req.GetTopic())}
+		if resp.NextToken, err = next.encode(); err != nil {
+			return nil, toStatus(err)
+		}
+	}
+
+	return resp, nil
 }
 
 // lastRequested is the last ID of a read of maxRecords, at least 1, records from
@@ -336,6 +395,19 @@ func toOutputRecords(in []*storage.Record) []*stratusv1.OutputRecord {
 	return out
 }
 
+func toTimedRecords(in []*storage.TimedRecord) []*stratusv1.TimedRecord {
+	out := make([]*stratusv1.TimedRecord, 0, len(in))
+	for _, r := range in {
+		out = append(out, &stratusv1.TimedRecord{
+			Id:        r.ID,
+			WrittenAt: timestamppb.New(r.WrittenAt),
+			RawData:   r.Bytes,
+		})
+	}
+
+	return out
+}
+
 // borrowOutputRecords is the pooled form for ReadOffset. release must run after
 // Send returns: Send marshals before it returns, so the buffer is then free.
 func borrowOutputRecords(in []*storage.Record) (out []*stratusv1.OutputRecord, release func()) {
@@ -382,6 +454,80 @@ func reuseRecords(recs []*storage.Record) []*storage.Record {
 	clear(recs)
 
 	return recs[:0]
+}
+
+// timeToken is where the next FindByTime page starts and the request it
+// belongs to. A client gets it as base64 of its JSON. End is zero for a read
+// without an end. Topic is bytes, which JSON holds in base64, so no name makes
+// a token much longer than another.
+type timeToken struct {
+	NextID uint64    `json:"next_id"`
+	EndID  uint64    `json:"end_id"`
+	Start  time.Time `json:"start"`
+	End    time.Time `json:"end"`
+	Topic  []byte    `json:"topic"`
+}
+
+func (t *timeToken) encode() (string, error) {
+	data, err := json.Marshal(t)
+	if err != nil {
+		return "", err
+	}
+
+	return base64.RawURLEncoding.EncodeToString(data), nil
+}
+
+// decodeTimeToken reads a token sent with a request for start, end and topic.
+// ok is false when it cannot be decoded or was made for another request.
+func decodeTimeToken(encoded string, start, end time.Time, topic string) (token timeToken, ok bool) {
+	data, err := base64.RawURLEncoding.DecodeString(encoded)
+	if err != nil {
+		return timeToken{}, false
+	}
+	if err := json.Unmarshal(data, &token); err != nil {
+		return timeToken{}, false
+	}
+
+	ok = token.NextID > 0 && token.NextID <= token.EndID &&
+		token.Start.Equal(start) && token.End.Equal(end) && string(token.Topic) == topic
+
+	return token, ok
+}
+
+// allWritten reports whether every record was written from start to end, both
+// included; a zero end has no upper limit. A record from before write times
+// were stored has a zero one and never was.
+func allWritten(records []*storage.TimedRecord, start, end time.Time) bool {
+	for _, r := range records {
+		if r.WrittenAt.IsZero() || r.WrittenAt.Before(start) || (!end.IsZero() && r.WrittenAt.After(end)) {
+			return false
+		}
+	}
+
+	return true
+}
+
+// timeRange returns the times of a request. A zero end means the request has
+// none: the field is unset or zero.
+func timeRange(req *stratusv1.FindByTimeRequest) (start, end time.Time, err error) {
+	if err := req.GetStart().CheckValid(); err != nil {
+		return time.Time{}, time.Time{}, status.Error(codes.InvalidArgument, "start must be set to a valid time")
+	}
+	start = req.GetStart().AsTime()
+
+	if req.GetEnd().GetSeconds() == 0 && req.GetEnd().GetNanos() == 0 {
+		return start, time.Time{}, nil
+	}
+
+	if err := req.GetEnd().CheckValid(); err != nil {
+		return time.Time{}, time.Time{}, status.Error(codes.InvalidArgument, "end must be a valid time")
+	}
+	end = req.GetEnd().AsTime()
+	if end.Before(start) {
+		return time.Time{}, time.Time{}, status.Error(codes.InvalidArgument, "end must not be before start")
+	}
+
+	return start, end, nil
 }
 
 func toProtoRange(r stream.Range) *stratusv1.Range {

@@ -14,6 +14,8 @@ service StreamService {
   rpc ReconcileCache(ReconcileCacheRequest) returns (ReconcileCacheResponse);
   rpc GetStreamInfo(GetStreamInfoRequest) returns (GetStreamInfoResponse);
   rpc ReadOffset(ReadOffsetRequest) returns (stream ReadResponse);
+  // FindByTime returns the records written in a time range, one page per call.
+  rpc FindByTime(FindByTimeRequest) returns (FindByTimeResponse);
 }
 
 message GetStreamInfoRequest {
@@ -90,6 +92,33 @@ message AddResponse {
 
 message ReadResponse {
   repeated OutputRecord records = 1;
+}
+
+message FindByTimeRequest {
+  // start is the earliest write time to return. Required.
+  google.protobuf.Timestamp start = 1;
+  // end is the latest write time to return, itself included. Unset or zero
+  // returns every record since start.
+  google.protobuf.Timestamp end = 2;
+  // token is next_token of the previous page, sent with the same start, end and
+  // topic; empty asks for the first page.
+  string token = 3;
+  // topic names the stream; empty is the default stream.
+  string topic = 4;
+}
+
+message FindByTimeResponse {
+  repeated TimedRecord records = 1;
+  // next_token asks for the next page; empty on the last one.
+  string next_token = 2;
+}
+
+message TimedRecord {
+  uint64 id = 1;
+  // written_at is the server's time when it wrote the record.
+  google.protobuf.Timestamp written_at = 2;
+  reserved 3 to 15;
+  bytes raw_data = 16;
 }
 
 message DeleteRequest {

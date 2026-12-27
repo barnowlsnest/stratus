@@ -4,10 +4,13 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"time"
 
 	"charm.land/bubbles/v2/textinput"
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
+
+	"github.com/barnowlsnest/stratus/cmd/cli/options"
 )
 
 type commandKind int
@@ -16,13 +19,20 @@ const (
 	cmdAppend commandKind = iota
 	cmdDelete
 	cmdReconcile
+	cmdFind
+	cmdTopic
 )
+
+// maxTopicBytes is the longest topic name the server takes.
+const maxTopicBytes = 127
 
 // Command labels, shared by the menu and the form header.
 const (
 	labelAppend    = "APPEND"
 	labelDelete    = "DELETE"
 	labelReconcile = "RECONCILE"
+	labelFind      = "FIND"
+	labelTopic     = "TOPIC"
 )
 
 type menuItem struct {
@@ -37,6 +47,8 @@ func newMenu() []menuItem {
 		{kind: cmdAppend, key: "a", label: labelAppend, hint: "push a record onto the stream"},
 		{kind: cmdDelete, key: "d", label: labelDelete, hint: "truncate the stream up to an id"},
 		{kind: cmdReconcile, key: "r", label: labelReconcile, hint: "rebuild the in-memory cache"},
+		{kind: cmdFind, key: keyFind, label: labelFind, hint: "read records by write time"},
+		{kind: cmdTopic, key: keyTopic, label: labelTopic, hint: "switch to another topic"},
 	}
 }
 
@@ -44,7 +56,13 @@ type field struct {
 	label       string
 	placeholder string
 	numeric     bool
-	input       textinput.Model
+	// isTime makes the form refuse what options.ParseTime does, and optional
+	// lets the field stay empty.
+	isTime   bool
+	optional bool
+	// maxBytes is the longest value the form takes; 0 has no limit.
+	maxBytes int
+	input    textinput.Model
 }
 
 // form collects the arguments of a command that needs them.
@@ -75,6 +93,21 @@ func newForm(kind commandKind, s *styles, width int) *form {
 			fields: []field{
 				{label: "END ID", placeholder: "truncate up to id", numeric: true},
 			},
+		}
+	case cmdFind:
+		f = form{
+			kind:  kind,
+			title: labelFind,
+			fields: []field{
+				{label: "START TIME", placeholder: "1h, 09:00, 2026-01-02 09:00", isTime: true},
+				{label: "END TIME", placeholder: "empty: since start", isTime: true, optional: true},
+			},
+		}
+	case cmdTopic:
+		f = form{
+			kind:   kind,
+			title:  labelTopic,
+			fields: []field{{label: labelTopic, placeholder: "empty: default stream", maxBytes: maxTopicBytes, optional: true}},
 		}
 	case cmdReconcile:
 		return nil
@@ -128,13 +161,28 @@ func (f *form) values() (values []string, err error) {
 
 	for i := range f.fields {
 		value := strings.TrimSpace(f.fields[i].input.Value())
+		if value == "" && f.fields[i].optional {
+			values = append(values, value)
+
+			continue
+		}
 		if value == "" {
 			return nil, fmt.Errorf("%s is required", strings.ToLower(f.fields[i].label))
+		}
+
+		if limit := f.fields[i].maxBytes; limit > 0 && len(value) > limit {
+			return nil, fmt.Errorf("%s must be at most %d bytes", strings.ToLower(f.fields[i].label), limit)
 		}
 
 		if f.fields[i].numeric {
 			if _, err = strconv.ParseUint(value, 10, 64); err != nil {
 				return nil, fmt.Errorf("%s must be a uint64", strings.ToLower(f.fields[i].label))
+			}
+		}
+
+		if f.fields[i].isTime {
+			if _, _, err = options.ParseTime(value, time.Now()); err != nil {
+				return nil, fmt.Errorf("%s: %w", strings.ToLower(f.fields[i].label), err)
 			}
 		}
 

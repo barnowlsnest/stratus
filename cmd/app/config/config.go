@@ -52,8 +52,8 @@ type Config struct {
 	StartTimeout      time.Duration `name:"start_timeout" default:"30s" usage:"how long startup waits for a topic to load its cache"`
 	WALMaxSegmentSize int64         `name:"wal_max_segment_size" usage:"maximum wal segment size in bytes before rotation"`
 	MaxBatchReadSize  int           `name:"max_batch_read_size" default:"1024" usage:"maximum number of records in one ReadOffset message"`
-	MaxRangeRecords   int           `name:"max_range_records" default:"128" usage:"maximum number of records one ReadRange returns"`
-	MaxReadBytes      int           `name:"max_read_bytes" default:"32000" usage:"maximum encoded bytes in one ReadOffset message"`
+	MaxRangeRecords   int           `name:"max_range_records" default:"128" usage:"maximum number of records in one ReadRange or FindByTime page"`
+	MaxReadBytes      int           `name:"max_read_bytes" default:"32000" usage:"maximum encoded bytes in one ReadOffset message or FindByTime page"`
 	CacheSize         int           `name:"cache_size" default:"4096" usage:"newest records kept in memory"`
 	SubscriberBuffer  int           `name:"subscriber_buffer" default:"1024" usage:"wal follower queue size; keep it at or below cache_size"`
 	MaxTopics         int           `name:"max_topics" default:"64" usage:"maximum number of named topics; 0 turns them off"`

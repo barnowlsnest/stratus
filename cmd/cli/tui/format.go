@@ -62,12 +62,42 @@ func recordLine(s *styles, record stratusv1.OutputRecord, at time.Time) string {
 		s.recordData.Render(sanitize(record.RawData))
 }
 
+// foundLine renders one record found by its write time, shown in the
+// computer's time zone, like the times typed in the form.
+func foundLine(s *styles, record stratusv1.TimedRecord) string {
+	return s.recordTime.Render(record.WrittenAt.Local().Format("2006-01-02 15:04:05.000")) + " " +
+		s.recordID.Render(fmt.Sprintf("#%08d", record.ID)) + " " +
+		s.recordMark.Render("▸ ") +
+		s.recordData.Render(sanitize(record.RawData))
+}
+
 // eventLine renders a non-record row, such as a tail error.
 func eventLine(s *styles, style *lipgloss.Style, at time.Time, text string) string {
 	return s.recordTime.Render(at.Format("15:04:05.000")) + " " +
 		s.dim.Render("········") + " " +
 		s.recordMark.Render("▪ ") +
 		style.Render(text)
+}
+
+// maxTopicCells is how much of a topic name titles show.
+const maxTopicCells = 20
+
+// withTopic adds the topic to a title; the default stream has none.
+func withTopic(title, topic string) string {
+	if topic == "" {
+		return title
+	}
+
+	return title + " ▏ " + ansi.Truncate(sanitize([]byte(topic)), maxTopicCells, "…")
+}
+
+// topicName names a topic in a message.
+func topicName(topic string) string {
+	if topic == "" {
+		return "default stream"
+	}
+
+	return "topic " + sanitize([]byte(topic))
 }
 
 // reason unwraps a gRPC error into the bare server message, so the status bar

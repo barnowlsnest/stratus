@@ -74,6 +74,7 @@ connection is plaintext. `SIGINT` and `SIGTERM` cancel the in-flight call and sh
 |-------------|----------------------|---------------------------------------------------|
 | `info`      | `i`                  | print the stream range and record counts          |
 | `get`       | `g`, `read`, `range` | read an inclusive range of records                |
+| `find`      | —                    | read the records written in a time range, by page |
 | `offset`    | —                    | tail the stream from an id                        |
 | `add`       | `a`, `append`        | append one record                                 |
 | `addfile`   | `af`                 | append a batch read from a JSON, YAML or CSV file |
@@ -82,7 +83,8 @@ connection is plaintext. `SIGINT` and `SIGTERM` cancel the in-flight call and sh
 
 Every command takes `--topic` (`-t`), the topic to use; without it, the server's default stream. The
 first `add` or `addfile` to a topic creates it, and the other commands fail with `NOT_FOUND` on one
-that does not exist. The TUI shows only the default stream.
+that does not exist. The TUI starts on the default stream; `t` switches to
+another topic.
 
 ```sh
 stratuscli add --topic orders -k 1 -d "hello world"
@@ -113,6 +115,38 @@ Reads the inclusive range `[--start-id, --end-id]`; both are required.
 ```sh
 stratuscli get -s 1 -e 5
 {"level":"INFO","message":"record","id":1,"data":"hello"}
+```
+
+### find
+
+Reads one page of the records written from `--start-time` to `--end-time`, both included. If there are more, the
+last line holds a `next_token` with the `start_time` and `end_time` it belongs to: run the command
+again with those, the same `--topic`, and `--page-token`, for the next page.
+
+Both times can be written as:
+
+| Value                  | Meaning                                    |
+|------------------------|--------------------------------------------|
+| `1h`, `30m`            | that long ago                              |
+| `09:00`                | today at 09:00                             |
+| `2026-01-02`           | that day at 00:00                          |
+| `2026-01-02 09:00`     | that day at 09:00                          |
+| `2026-01-02T09:00:00Z` | RFC 3339, with its own time zone           |
+
+All but the last are in your computer's time zone, which in the Docker image is UTC unless you set
+`TZ`. `1h` and `09:00` mean another time later, so they are refused with `--page-token`.
+
+| Flag           | Default | Meaning                                                                    |
+|----------------|---------|----------------------------------------------------------------------------|
+| `--start-time` | —       | earliest write time (required)                                             |
+| `--end-time`   | —       | latest write time; without it, every record since `--start-time` |
+| `--page-token` | —       | `next_token` of the previous page                                          |
+| `--read-timeout` | `5s`  | longest wait for the page; `0` or less waits without a limit               |
+
+```sh
+stratuscli find --start-time 2026-01-02T09:00:00Z --end-time 2026-01-02T10:00:00Z
+{"level":"INFO","message":"record","id":1,"written_at":"2026-01-02T09:00:00.000000005Z","data":"hello"}
+{"level":"INFO","message":"more records","next_token":"eyJuZXh0X2lkIjoy...","start_time":"2026-01-02T09:00:00Z","end_time":"2026-01-02T10:00:00Z"}
 ```
 
 ### offset
@@ -227,9 +261,11 @@ stratuscli --tui --host 127.0.0.1 --port 8000
 │                                               ││▶ APPEND             [a]│
 │                                               ││  DELETE             [d]│
 │                                               ││  RECONCILE          [r]│
+│                                               ││  FIND               [/]│
+│                                               ││  TOPIC              [t]│
 └───────────────────────────────────────────────┘└────────────────────────┘
 ◆ appended #6 (0 duplicate)                          buf 7/5000 · 23:04:07
-tab focus · ↑↓ select · enter run · f follow · c clear · q quit
+tab focus · ↑↓ select · enter run · / find · t topic · f follow · c clear · q quit
 ```
 
 **Stream viewer** — seeds with the last 200 records, then tails live: new records appear as any
@@ -241,7 +277,20 @@ stream under it.
 held, cache and WAL counts, the cache-vs-disk split, throughput and the last sync time. The header
 shows link state; a lost connection is reported in the viewer and the indicator turns red.
 
-**Commands** — `APPEND` and `DELETE` open a small form in the panel; `RECONCILE` runs straight
+**Find** — `/` asks for a start time and an end time, in the formats of [`find`](#find); an empty end reads every record
+since the start. The records found take the viewer's place, with their write time in your
+computer's time zone, while the
+live stream keeps filling behind them. `n` loads the next page below; the panel keeps the newest 5,000
+rows. `esc` returns to the live stream. If a page fails with `OUT_OF_RANGE` because its records were
+deleted, search again.
+
+**Topic** — `t` asks for a topic name; an empty one is the default stream. The viewer, info panel and
+every command then act on that topic, and the titles show its name. The old topic's live tail stops
+and the viewer starts afresh with the new one's history. The server cannot list its topics, so the name
+has to be typed. A topic that does not exist is reported as such; `APPEND` creates it, so check the name
+first. The result of a write still running at the switch is shown with its topic's name.
+
+**Commands** — `APPEND`, `DELETE` and `FIND` open a small form in the panel; `RECONCILE` runs straight
 away. Outcomes and errors land in the status bar, with the gRPC boilerplate stripped. A successful
 `DELETE` marks the truncation in the viewer and resumes follow, so a paused viewer snaps back to
 what the stream still holds.
@@ -252,10 +301,13 @@ what the stream still holds.
 | `↑` `↓` `k` `j`    | select a command (menu focused)                       |
 | `enter`            | run the selected command                              |
 | `a` `d` `r`        | append / delete / reconcile without touching the menu |
+| `/`                | find records by write time                            |
+| `t`                | switch to another topic                               |
+| `n`                | next page (results open)                              |
 | `f`                | toggle follow; scrolling or the wheel pauses it       |
 | `G` `end`          | jump back to the newest record and resume following   |
 | `c`                | clear the viewer scrollback                           |
-| `q` `esc` `ctrl+c` | quit                                                  |
+| `q` `esc` `ctrl+c` | quit; with results open, `esc` closes them instead    |
 
 In a form: `tab` / `shift+tab` move between fields, `enter` submits, `esc` aborts. Numeric fields
 are validated before the call is made.

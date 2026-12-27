@@ -96,8 +96,20 @@ func runTUI(ctx context.Context, client *stratusv1.Client, opts *options.Options
 
 func runOnlyCommands(ctx context.Context, globalFlags *pflag.FlagSet, client *stratusv1.Client) error {
 	rootCmd := commands.NewRoot(globalFlags)
-	rootCmd.AddCommand(commands.NewInfo(client))
-	rootCmd.AddCommand(commands.NewReconcileCache(client))
+
+	infoCmd, err := commands.NewInfo(client)
+	if err != nil {
+		return fmt.Errorf("failed to create info command: %w", err)
+	}
+
+	rootCmd.AddCommand(infoCmd)
+
+	reconcileCmd, err := commands.NewReconcileCache(client)
+	if err != nil {
+		return fmt.Errorf("failed to create reconcile command: %w", err)
+	}
+
+	rootCmd.AddCommand(reconcileCmd)
 
 	addCmd, err := commands.NewAdd(client)
 	if err != nil {
@@ -119,6 +131,13 @@ func runOnlyCommands(ctx context.Context, globalFlags *pflag.FlagSet, client *st
 	}
 
 	rootCmd.AddCommand(getCmd)
+
+	findCmd, err := commands.NewFind(client)
+	if err != nil {
+		return fmt.Errorf("failed to create find command: %w", err)
+	}
+
+	rootCmd.AddCommand(findCmd)
 
 	offsetCmd, err := commands.NewOffset(client)
 	if err != nil {

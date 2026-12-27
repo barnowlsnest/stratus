@@ -12,6 +12,11 @@ import (
 // Counting it keeps a message of many small records within the budget too.
 const recordOverhead = 20
 
+// writtenAtOverhead is what the write time adds to a record in a
+// FindByTimeResponse: the field's tag and length, then a tag and up to 5 bytes
+// each for its seconds and nanoseconds.
+const writtenAtOverhead = 14
+
 // errBudgetSpent stops a WAL read once the read's byte budget refuses a record.
 // It never leaves the package.
 var errBudgetSpent = errors.New("stream: read budget spent")

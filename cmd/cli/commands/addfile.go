@@ -79,52 +79,49 @@ func (d *RawData) UnmarshalYAML(node *yaml.Node) error {
 	return nil
 }
 
+type addFileOptions struct {
+	InputFile string `name:"input-file" short:"f" required:"true" usage:"file to read data from"`
+	Topic     string `name:"topic" short:"t" usage:"topic to use; empty is the default stream"`
+}
+
 func NewAddFile(client *stratusv1.Client) (*cobra.Command, error) {
 	addFileCmd := &cobra.Command{
 		Use:     "addfile",
 		Short:   "Add a record to the stream from a file",
 		Aliases: []string{"af"},
 		Args:    cobra.NoArgs,
-		RunE:    runAddFileFunc(client),
 	}
-	addTopicFlag(addFileCmd)
 
-	addFileCmd.Flags().StringP(flagInputFile, "f", "", "file to read data from")
-	if err := addFileCmd.MarkFlagRequired(flagInputFile); err != nil {
+	opts := new(addFileOptions)
+	load, err := bindOptions(addFileCmd, opts)
+	if err != nil {
 		return nil, err
 	}
-
-	if err := addFileCmd.MarkFlagFilename(flagInputFile, "json", "yaml", "yml", "csv"); err != nil {
+	addFileCmd.RunE = runAddFileFunc(client, opts, load)
+	if err := addFileCmd.MarkFlagFilename("input-file", "json", "yaml", "yml", "csv"); err != nil {
 		return nil, err
 	}
 
 	return addFileCmd, nil
 }
 
-func runAddFileFunc(client *stratusv1.Client) func(cmd *cobra.Command, args []string) error {
+func runAddFileFunc(client *stratusv1.Client, opts *addFileOptions, load func() error) func(cmd *cobra.Command, args []string) error {
 	return func(cmd *cobra.Command, args []string) error {
 		ctx := cmd.Context()
 		if err := ctx.Err(); err != nil {
 			return err
 		}
 
-		topic, err := topicOption(cmd)
+		if err := load(); err != nil {
+			return err
+		}
+
+		path, err := filepath.Abs(opts.InputFile)
 		if err != nil {
 			return err
 		}
 
-		path, err := cmd.Flags().GetString(flagInputFile)
-		if err != nil {
-			return err
-		}
-
-		path = filepath.Clean(path)
-		path, err = filepath.Abs(path)
-		if err != nil {
-			return err
-		}
-
-		f, err := os.OpenFile(path, os.O_RDONLY, 0600)
+		f, err := os.OpenFile(filepath.Clean(path), os.O_RDONLY, 0600)
 		if err != nil {
 			return fmt.Errorf("failed to open file %s: %w", path, err)
 		}
@@ -153,7 +150,7 @@ func runAddFileFunc(client *stratusv1.Client) func(cmd *cobra.Command, args []st
 			return fmt.Errorf("unsupported file format: %s", ext)
 		}
 
-		res, err := client.Add(ctx, toInputRecords(input), topic)
+		res, err := client.Add(ctx, toInputRecords(input), stratusv1.WithTopic(opts.Topic))
 		if err != nil {
 			return err
 		}

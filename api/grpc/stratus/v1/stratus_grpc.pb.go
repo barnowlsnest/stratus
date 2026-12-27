@@ -25,6 +25,7 @@ const (
 	StreamService_ReconcileCache_FullMethodName = "/stratus.v1.StreamService/ReconcileCache"
 	StreamService_GetStreamInfo_FullMethodName  = "/stratus.v1.StreamService/GetStreamInfo"
 	StreamService_ReadOffset_FullMethodName     = "/stratus.v1.StreamService/ReadOffset"
+	StreamService_FindByTime_FullMethodName     = "/stratus.v1.StreamService/FindByTime"
 )
 
 // StreamServiceClient is the client API for StreamService service.
@@ -37,6 +38,8 @@ type StreamServiceClient interface {
 	ReconcileCache(ctx context.Context, in *ReconcileCacheRequest, opts ...grpc.CallOption) (*ReconcileCacheResponse, error)
 	GetStreamInfo(ctx context.Context, in *GetStreamInfoRequest, opts ...grpc.CallOption) (*GetStreamInfoResponse, error)
 	ReadOffset(ctx context.Context, in *ReadOffsetRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[ReadResponse], error)
+	// FindByTime returns the records written in a time range, one page per call.
+	FindByTime(ctx context.Context, in *FindByTimeRequest, opts ...grpc.CallOption) (*FindByTimeResponse, error)
 }
 
 type streamServiceClient struct {
@@ -116,6 +119,16 @@ func (c *streamServiceClient) ReadOffset(ctx context.Context, in *ReadOffsetRequ
 // This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
 type StreamService_ReadOffsetClient = grpc.ServerStreamingClient[ReadResponse]
 
+func (c *streamServiceClient) FindByTime(ctx context.Context, in *FindByTimeRequest, opts ...grpc.CallOption) (*FindByTimeResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(FindByTimeResponse)
+	err := c.cc.Invoke(ctx, StreamService_FindByTime_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // StreamServiceServer is the server API for StreamService service.
 // All implementations must embed UnimplementedStreamServiceServer
 // for forward compatibility.
@@ -126,6 +139,8 @@ type StreamServiceServer interface {
 	ReconcileCache(context.Context, *ReconcileCacheRequest) (*ReconcileCacheResponse, error)
 	GetStreamInfo(context.Context, *GetStreamInfoRequest) (*GetStreamInfoResponse, error)
 	ReadOffset(*ReadOffsetRequest, grpc.ServerStreamingServer[ReadResponse]) error
+	// FindByTime returns the records written in a time range, one page per call.
+	FindByTime(context.Context, *FindByTimeRequest) (*FindByTimeResponse, error)
 	mustEmbedUnimplementedStreamServiceServer()
 }
 
@@ -153,6 +168,9 @@ func (UnimplementedStreamServiceServer) GetStreamInfo(context.Context, *GetStrea
 }
 func (UnimplementedStreamServiceServer) ReadOffset(*ReadOffsetRequest, grpc.ServerStreamingServer[ReadResponse]) error {
 	return status.Error(codes.Unimplemented, "method ReadOffset not implemented")
+}
+func (UnimplementedStreamServiceServer) FindByTime(context.Context, *FindByTimeRequest) (*FindByTimeResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method FindByTime not implemented")
 }
 func (UnimplementedStreamServiceServer) mustEmbedUnimplementedStreamServiceServer() {}
 func (UnimplementedStreamServiceServer) testEmbeddedByValue()                       {}
@@ -276,6 +294,24 @@ func _StreamService_ReadOffset_Handler(srv interface{}, stream grpc.ServerStream
 // This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
 type StreamService_ReadOffsetServer = grpc.ServerStreamingServer[ReadResponse]
 
+func _StreamService_FindByTime_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(FindByTimeRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(StreamServiceServer).FindByTime(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: StreamService_FindByTime_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(StreamServiceServer).FindByTime(ctx, req.(*FindByTimeRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // StreamService_ServiceDesc is the grpc.ServiceDesc for StreamService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -302,6 +338,10 @@ var StreamService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "GetStreamInfo",
 			Handler:    _StreamService_GetStreamInfo_Handler,
+		},
+		{
+			MethodName: "FindByTime",
+			Handler:    _StreamService_FindByTime_Handler,
 		},
 	},
 	Streams: []grpc.StreamDesc{

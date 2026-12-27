@@ -10,58 +10,53 @@ import (
 	"github.com/barnowlsnest/stratus/pkg/stratusv1"
 )
 
+type getOptions struct {
+	StartID     string        `name:"start-id" short:"s" required:"true" usage:"id of the first record to read"`
+	EndID       string        `name:"end-id" short:"e" required:"true" usage:"id of the last record to read"`
+	ReadTimeout time.Duration `name:"read-timeout" default:"5s" usage:"timeout for reading new records (default 5s)"`
+	Topic       string        `name:"topic" short:"t" usage:"topic to use; empty is the default stream"`
+}
+
 func NewGet(client *stratusv1.Client) (*cobra.Command, error) {
 	getCmd := &cobra.Command{
 		Use:     "get",
 		Short:   "Get a record from the stream",
 		Aliases: []string{"g", "read", "range"},
 		Args:    cobra.NoArgs,
-		RunE:    runGetFunc(client),
 	}
-	addTopicFlag(getCmd)
 
-	getCmd.Flags().Uint64P(flagStartID, "s", 0, "id of the first record to read")
-	getCmd.Flags().Uint64P(flagEndID, "e", 0, "id of the last record to read")
-	getCmd.Flags().Duration(flagReadTimeout, 5*time.Second, "timeout for reading new records")
-
-	if err := getCmd.MarkFlagRequired(flagStartID); err != nil {
+	opts := new(getOptions)
+	load, err := bindOptions(getCmd, opts)
+	if err != nil {
 		return nil, err
 	}
-	if err := getCmd.MarkFlagRequired(flagEndID); err != nil {
-		return nil, err
-	}
+	getCmd.RunE = runGetFunc(client, opts, load)
 
 	return getCmd, nil
 }
 
-func runGetFunc(client *stratusv1.Client) func(cmd *cobra.Command, args []string) error {
+func runGetFunc(client *stratusv1.Client, opts *getOptions, load func() error) func(cmd *cobra.Command, args []string) error {
 	return func(cmd *cobra.Command, args []string) error {
 		ctx := cmd.Context()
 		if err := ctx.Err(); err != nil {
 			return err
 		}
 
-		topic, err := topicOption(cmd)
+		if err := load(); err != nil {
+			return err
+		}
+
+		startID, err := parseUint("start-id", opts.StartID)
 		if err != nil {
 			return err
 		}
 
-		startID, err := cmd.Flags().GetUint64(flagStartID)
+		endID, err := parseUint("end-id", opts.EndID)
 		if err != nil {
 			return err
 		}
 
-		endID, err := cmd.Flags().GetUint64(flagEndID)
-		if err != nil {
-			return err
-		}
-
-		t, err := cmd.Flags().GetDuration(flagReadTimeout)
-		if err != nil {
-			return err
-		}
-
-		records, err := client.ReadRange(ctx, startID, endID, t, topic)
+		records, err := client.ReadRange(ctx, startID, endID, opts.ReadTimeout, stratusv1.WithTopic(opts.Topic))
 		if err != nil {
 			return err
 		}

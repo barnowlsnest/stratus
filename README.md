@@ -130,6 +130,8 @@ memory you give the server.
   set their gRPC receive limit themselves. The defaults leave no margin: a default client (4 MiB) can
   fail on a record a default server (4 MiB) accepted.
 - **The +10 covers one record per `ReadOffset` message.** A record near the limit travels alone on `ReadOffset`; `ReadRange` may include other records in the same response, so it needs room for all of them together, up to `max_range_records`, each with its own framing: 64 records of 64 KiB fail on a default client with `RESOURCE_EXHAUSTED`.
+- **`FindByTime` needs 512 bytes more, not 10:** its response also carries the write time and the next
+  page's token.
 - **The margin is against the limit a record was written under.** Lowering `grpc_max_recv_msg_size`
   later does not shrink records already stored, and readers set for the new limit fail on them.
 - **`ReadRange` reads at most `max_range_records`** (default 128) records; a longer range is
@@ -236,6 +238,7 @@ The service is `stratus.v1.StreamService`, defined in [`proto/stratus/v1/stratus
 |------------------|---------------|-----------------------------------------------------------------|
 | `Add`            | unary         | Append a batch of records.                                      |
 | `ReadRange`      | unary         | Read the inclusive ID range `[start_id, end_id]`, up to `max_range_records` records. |
+| `FindByTime`     | unary         | Read the records written in a time range, one page per call.    |
 | `ReadOffset`     | server stream | Read up to `max_records` from `start_id`, tailing for new ones. |
 | `Delete`         | unary         | Drop records before `end_id`; the record at `end_id` stays.     |
 | `ReconcileCache` | unary         | Rebuild the in-memory cache from the WAL.                       |
@@ -263,8 +266,8 @@ send, is the default stream in `wal_dir`.
 - **Cost:** each topic holds up to `cache_size` records in memory, its own open files and its own
   goroutines.
 
-In the Go client pass `stratusv1.WithTopic("orders")` to any call; in the CLI, `--topic orders`. The
-TUI shows only the default stream.
+In the Go client pass `stratusv1.WithTopic("orders")` to any call; in the CLI, `--topic orders`; in
+the TUI, press `t` and type the name.
 
 #### Topics on other disks
 
@@ -327,6 +330,28 @@ miss the rest of the range is read from the WAL in one pass without caching it.
 `timeout` bounds the read on the server side; when unset or non-positive, the read is bounded
 only by the caller's context.
 
+### FindByTime
+
+Returns the records written from `start` to `end`, both included, in ID order, each with its `id`,
+`written_at` and `raw_data`. `start` is required. With `end` unset or zero it returns every record
+since `start`, up to the newest one readable at the first call; it does not wait for new records.
+No records in the range is an empty response, not an error.
+
+- **Pages:** a page holds at most `max_range_records` records and `max_read_bytes` encoded bytes, but
+  always at least one record. While `next_token` is not empty, send it as `token` with the same
+  `start`, `end` and `topic` to get the next page. The first call fixes the last record, so records
+  added between pages are not returned.
+- **Token:** opaque; it stays valid across a restart. One that cannot be decoded, or was made for
+  another `start`, `end` or `topic`, is `INVALID_ARGUMENT`, as is one changed to lead to records
+  outside the range, or an `end` before `start`.
+- **Deleted between pages:** if the record the next page starts from was deleted, the call is
+  `OUT_OF_RANGE`; search again from the start.
+- **The time** is the server's, taken when it writes the record. All new records of one `Add` share
+  it, and it never goes back within a topic: while the server's clock is behind, records keep the last
+  time written. Records from before the server stored write times are never returned.
+- **Cost:** the first call finds the range with a binary search, reading about 20 records for each end
+  in a stream of a million. Records always come from the WAL, not the cache.
+
 ### ReadOffset
 
 Streams `ReadResponse` messages starting at `start_id` until `max_records` have been sent or the
@@ -370,8 +395,8 @@ Returns the stream `range`, `cached_records` (records currently in the cache), `
 | Code                             | Cause                                                                        |
 |----------------------------------|------------------------------------------------------------------------------|
 | `NOT_FOUND`                      | a topic that does not exist, on any RPC but `Add`                            |
-| `INVALID_ARGUMENT`               | topic name over 127 bytes, empty batch, empty record or dedup key, a record over `wal_max_record_size`, `max_records` of 0, timeout over 24h, `ReadRange` with a `0` start or end ID or more than `max_range_records` records |
-| `OUT_OF_RANGE`                   | requested range lies outside the stream window                               |
+| `INVALID_ARGUMENT`               | topic name over 127 bytes, empty batch, empty record or dedup key, a record over `wal_max_record_size`, `max_records` of 0, timeout over 24h, `ReadRange` with a `0` start or end ID or more than `max_range_records` records, `FindByTime` without a valid `start`, with an `end` before it, or with a token of another request |
+| `OUT_OF_RANGE`                   | requested range lies outside the stream window, or the next `FindByTime` page starts at a deleted record |
 | `ALREADY_EXISTS`                 | every record in the batch was a duplicate                                    |
 | `RESOURCE_EXHAUSTED`             | an `Add` that would create a topic past `max_topics`, a request over `grpc_max_recv_msg_size` (default 4 MiB), e.g. an `Add` of a 4 MiB record, or a response over the client's receive limit, e.g. a large `ReadRange` to a default client |
 | `UNAVAILABLE`                    | the server is shutting down (open tails end with it), its live feed of new records failed, or its WAL is broken and refuses writes (`Add`, `Delete`) until the restart; retry later or on another server |
@@ -431,6 +456,21 @@ added, err := c.Add(ctx, []stratusv1.InputRecord{
 // Bounded read.
 records, err := c.ReadRange(ctx, added.AddedRecords.Start, added.AddedRecords.End, 0)
 
+// Everything written in the last hour, page by page; a zero end means "since".
+since := time.Now().Add(-time.Hour)
+for token := ""; ; {
+    page, err := c.FindByTime(ctx, since, time.Time{}, token)
+    if err != nil {
+        return err
+    }
+    for _, r := range page.Records {
+        fmt.Println(r.ID, r.WrittenAt, string(r.RawData))
+    }
+    if token = page.NextToken; token == "" {
+        break
+    }
+}
+
 // Live tail: Records is closed when the read ends; Err is then nil after a
 // normal end, the server's status (UNAVAILABLE on shutdown, OUT_OF_RANGE, ...)
 // otherwise.
@@ -482,8 +522,8 @@ Settings come from flags or environment variables of the same name (uppercased).
 | `wal_max_record_size`     | `8MB`       | largest single record the WAL accepts, `INVALID_ARGUMENT` above it; `grpc_max_recv_msg_size` applies first, so at its default `Add` rejects a 4 MiB record with `RESOURCE_EXHAUSTED` |
 | `max_batch_read_size`     | `1024`      | most records in one `ReadOffset` message                                                                                     |
 | `max_topics`              | `64`        | most topics besides the default one; `0` turns named topics off, a negative value fails startup                              |
-| `max_range_records`       | `128`       | most records one `ReadRange` returns; a longer range is `INVALID_ARGUMENT`; `0` or below keeps the default                   |
-| `max_read_bytes`          | `32000`     | most encoded bytes in one `ReadOffset` message; see [Tail message size](#tail-message-size)                                  |
+| `max_range_records`       | `128`       | most records one `ReadRange` or one `FindByTime` page returns; a longer `ReadRange` is `INVALID_ARGUMENT`; `0` or below keeps the default                   |
+| `max_read_bytes`          | `32000`     | most encoded bytes in one `ReadOffset` message or `FindByTime` page; see [Tail message size](#tail-message-size)                                  |
 | `max_concurrent_streams`  | `4096`      | most simultaneous gRPC streams per connection (e.g. `ReadOffset` tails); `0` or below keeps the default                      |
 | `grpc_keepalive_time`     | `2m`        | idle time before the server pings a connection, so NATs and load balancers keep long-lived tails open; `0` keeps the default |
 | `grpc_keepalive_timeout`  | `20s`       | how long the server waits for a keepalive ping ack before closing the connection; `0` or below keeps the default             |

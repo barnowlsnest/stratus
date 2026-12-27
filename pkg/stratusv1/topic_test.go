@@ -2,6 +2,7 @@ package stratusv1
 
 import (
 	"context"
+	"time"
 
 	"google.golang.org/grpc"
 
@@ -27,6 +28,11 @@ func (f *topicServer) ReadRange(_ context.Context, req *pb.ReadRangeRequest) (*p
 func (f *topicServer) ReadOffset(req *pb.ReadOffsetRequest, _ grpc.ServerStreamingServer[pb.ReadResponse]) error {
 	f.topics = append(f.topics, req.GetTopic())
 	return nil
+}
+
+func (f *topicServer) FindByTime(_ context.Context, req *pb.FindByTimeRequest) (*pb.FindByTimeResponse, error) {
+	f.topics = append(f.topics, req.GetTopic())
+	return &pb.FindByTimeResponse{}, nil
 }
 
 func (f *topicServer) Delete(_ context.Context, req *pb.DeleteRequest) (*pb.DeleteResponse, error) {
@@ -70,13 +76,15 @@ func (s *ClientSuite) TestWithTopic() {
 			s.receive(tail)
 			_, err = client.Delete(ctx, 1, tc.opts...)
 			s.Require().NoError(err)
+			_, err = client.FindByTime(ctx, time.Now(), time.Time{}, "", tc.opts...)
+			s.Require().NoError(err)
 			_, err = client.GetStreamInfo(ctx, tc.opts...)
 			s.Require().NoError(err)
 			_, err = client.ReconcileCache(ctx, tc.opts...)
 			s.Require().NoError(err)
 
 			e := tc.expected
-			s.Equal([]string{e, e, e, e, e, e}, srv.topics)
+			s.Equal([]string{e, e, e, e, e, e, e}, srv.topics)
 		})
 	}
 }

@@ -43,6 +43,8 @@ func (s *TopicSuite) topicOf(str grpc.ServerStream) string {
 		req = &pb.ReadOffsetRequest{}
 	case pb.StreamService_Delete_FullMethodName:
 		req = &pb.DeleteRequest{}
+	case pb.StreamService_FindByTime_FullMethodName:
+		req = &pb.FindByTimeRequest{}
 	case pb.StreamService_GetStreamInfo_FullMethodName:
 		req = &pb.GetStreamInfoRequest{}
 	default:
@@ -53,24 +55,23 @@ func (s *TopicSuite) topicOf(str grpc.ServerStream) string {
 	return req.GetTopic()
 }
 
-// Every command sends its --topic; without the flag it sends none.
+// Every command sends its --topic; without the flag it sends none, whatever
+// TOPIC holds.
 func (s *TopicSuite) TestTopicFlag() {
 	file := filepath.Join(s.T().TempDir(), "in.csv")
 	s.Require().NoError(os.WriteFile(file, []byte("1,a\n"), 0o600))
 
-	noErr := func(f func(*stratusv1.Client) *cobra.Command) func(*stratusv1.Client) (*cobra.Command, error) {
-		return func(c *stratusv1.Client) (*cobra.Command, error) { return f(c), nil }
-	}
 	tests := []struct {
 		name string
 		make func(*stratusv1.Client) (*cobra.Command, error)
 		args []string
 	}{
-		{name: "info", make: noErr(NewInfo)},
-		{name: "reconcile", make: noErr(NewReconcileCache)},
+		{name: "info", make: NewInfo},
+		{name: "reconcile", make: NewReconcileCache},
 		{name: "add", make: NewAdd, args: []string{"-k", "1", "-d", "a"}},
 		{name: "addfile", make: NewAddFile, args: []string{"-f", file}},
 		{name: "get", make: NewGet, args: []string{"-s", "1", "-e", "1"}},
+		{name: "find", make: NewFind, args: []string{"--start-time", "2026-01-02T09:00:00Z"}},
 		{name: "delete", make: NewDelete, args: []string{"-e", "1"}},
 		{name: "offset", make: NewOffset, args: []string{"-s", "1", "-m", "2"}},
 	}
@@ -89,13 +90,20 @@ func (s *TopicSuite) TestTopicFlag() {
 
 	for _, tc := range tests {
 		s.Run(tc.name, func() {
-			for _, expected := range []string{"", "orders"} {
+			for _, source := range []struct{ flag, env, expected string }{
+				{},
+				{flag: "orders", expected: "orders"},
+				{env: "env"},
+				{flag: "orders", env: "env", expected: "orders"},
+			} {
+				s.T().Setenv("TOPIC", source.env)
+				expected := source.expected
 				cmd, err := tc.make(client)
 				s.Require().NoError(err)
 				cmd.SilenceErrors, cmd.SilenceUsage = true, true
 				args := append([]string{}, tc.args...)
-				if expected != "" {
-					args = append(args, "--topic", expected)
+				if source.flag != "" {
+					args = append(args, "--topic", source.flag)
 				}
 				cmd.SetArgs(args)
 

@@ -4,6 +4,7 @@ import (
 	"time"
 
 	"google.golang.org/protobuf/types/known/durationpb"
+	"google.golang.org/protobuf/types/known/timestamppb"
 
 	pb "github.com/barnowlsnest/stratus/api/grpc/stratus/v1"
 )
@@ -23,6 +24,24 @@ type OutputRecord struct {
 	ID uint64
 	// RawData is the opaque payload of the record.
 	RawData []byte
+}
+
+// TimedRecord is a record returned by FindByTime.
+type TimedRecord struct {
+	// ID is the LSN assigned by the server when the record was appended.
+	ID uint64
+	// WrittenAt is the server's time when it wrote the record, in UTC.
+	WrittenAt time.Time
+	// RawData is the opaque payload of the record.
+	RawData []byte
+}
+
+// TimePage is one page of FindByTime.
+type TimePage struct {
+	// Records are the page's records in ID order.
+	Records []TimedRecord
+	// NextToken asks for the next page; empty on the last one.
+	NextToken string
 }
 
 // Range is an inclusive [Start, End] span of record IDs.
@@ -83,6 +102,28 @@ func fromProtoOutputRecords(in []*pb.OutputRecord) []OutputRecord {
 	}
 
 	return out
+}
+
+func fromProtoTimedRecords(in []*pb.TimedRecord) []TimedRecord {
+	out := make([]TimedRecord, 0, len(in))
+	for _, r := range in {
+		out = append(out, TimedRecord{
+			ID:        r.GetId(),
+			WrittenAt: r.GetWrittenAt().AsTime(),
+			RawData:   r.GetRawData(),
+		})
+	}
+
+	return out
+}
+
+// toProtoTime leaves the field unset for a zero time.
+func toProtoTime(t time.Time) *timestamppb.Timestamp {
+	if t.IsZero() {
+		return nil
+	}
+
+	return timestamppb.New(t)
 }
 
 func fromProtoStreamInfo(i *pb.StreamInfo) StreamInfo {

@@ -8,32 +8,40 @@ import (
 	"github.com/barnowlsnest/stratus/pkg/stratusv1"
 )
 
-func NewReconcileCache(client *stratusv1.Client) *cobra.Command {
+type reconcileOptions struct {
+	Topic string `name:"topic" short:"t" usage:"topic to use; empty is the default stream"`
+}
+
+func NewReconcileCache(client *stratusv1.Client) (*cobra.Command, error) {
 	reconcileCmd := &cobra.Command{
 		Use:     "reconcile",
 		Short:   "Reconcile the cache with the stream",
 		Aliases: []string{"re", "rec"},
 		Args:    cobra.NoArgs,
-		RunE:    runReconcileFunc(client),
 	}
-	addTopicFlag(reconcileCmd)
 
-	return reconcileCmd
+	opts := new(reconcileOptions)
+	load, err := bindOptions(reconcileCmd, opts)
+	if err != nil {
+		return nil, err
+	}
+	reconcileCmd.RunE = runReconcileFunc(client, opts, load)
+
+	return reconcileCmd, nil
 }
 
-func runReconcileFunc(client *stratusv1.Client) func(cmd *cobra.Command, args []string) error {
+func runReconcileFunc(client *stratusv1.Client, opts *reconcileOptions, load func() error) func(cmd *cobra.Command, args []string) error {
 	return func(cmd *cobra.Command, args []string) error {
 		ctx := cmd.Context()
 		if err := ctx.Err(); err != nil {
 			return err
 		}
 
-		topic, err := topicOption(cmd)
-		if err != nil {
+		if err := load(); err != nil {
 			return err
 		}
 
-		res, err := client.ReconcileCache(ctx, topic)
+		res, err := client.ReconcileCache(ctx, stratusv1.WithTopic(opts.Topic))
 		if err != nil {
 			return err
 		}
