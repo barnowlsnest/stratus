@@ -77,7 +77,11 @@ func seedCmd(ctx context.Context, client *stratusv1.Client, rng stratusv1.Range)
 // readSeed reads startID through endID with one ReadOffset and returns the
 // records it got, with the error that stopped it before endID, if any.
 func readSeed(ctx context.Context, client *stratusv1.Client, startID, endID uint64) ([]stratusv1.OutputRecord, error) {
-	// ReadOffset sends one record fewer than max_records.
+	// Servers up to v1.13.0 may send one record fewer than max_records, so ask for
+	// one more and stop at endID instead of waiting for a record past it.
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+
 	tail, err := client.ReadOffset(ctx, startID, endID-startID+2, callTimeout)
 	if err != nil {
 		return nil, err
@@ -86,16 +90,16 @@ func readSeed(ctx context.Context, client *stratusv1.Client, startID, endID uint
 	records := make([]stratusv1.OutputRecord, 0, endID-startID+1)
 	for record := range tail.Records() {
 		records = append(records, record)
+		if record.ID >= endID {
+			return records, nil
+		}
 	}
 
 	if err := tail.Err(); err != nil {
 		return records, err
 	}
-	if len(records) == 0 || records[len(records)-1].ID < endID {
-		return records, errSeedIncomplete
-	}
 
-	return records, nil
+	return records, errSeedIncomplete
 }
 
 func waitTailCmd(events <-chan tailEvent) tea.Cmd {

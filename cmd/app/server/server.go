@@ -102,7 +102,7 @@ func (s *Server) tailDone(ctx context.Context, nextID, endID uint64) (stop bool,
 		return true, toStatus(ErrShuttingDown)
 	}
 
-	return nextID >= endID || ctx.Err() != nil, nil
+	return nextID > endID || ctx.Err() != nil, nil
 }
 
 func (s *Server) isShuttingDown() bool {

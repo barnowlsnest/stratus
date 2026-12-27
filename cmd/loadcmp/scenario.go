@@ -141,16 +141,38 @@ func readTail(
 	want span,
 	onMessage func([]*pb.OutputRecord),
 ) error {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+
 	stream, err := client.ReadOffset(ctx, &pb.ReadOffsetRequest{
-		StartId:    want.first,
-		MaxRecords: want.count + 1, // the server sends at most max_records - 1
+		StartId: want.first,
+		// A base up to v1.13.0 may send one record fewer than asked, so ask for
+		// one more; boundedStream ends the read without waiting for it.
+		MaxRecords: want.count + 1,
 		Timeout:    durationpb.New(runTimeout),
 	})
 	if err != nil {
 		return fmt.Errorf("read offset: %w", err)
 	}
 
-	return checkRecords(stream, want, onMessage)
+	return checkRecords(&boundedStream{recordStream: stream, left: want.count}, want, onMessage)
+}
+
+// boundedStream ends a recordStream once it has returned left records.
+type boundedStream struct {
+	recordStream
+	left uint64
+}
+
+func (b *boundedStream) Recv() (*pb.ReadResponse, error) {
+	if b.left == 0 {
+		return nil, io.EOF
+	}
+
+	msg, err := b.recordStream.Recv()
+	b.left -= min(b.left, uint64(len(msg.GetRecords())))
+
+	return msg, err
 }
 
 // checkRecords reads stream to its end and calls onMessage for each message. It

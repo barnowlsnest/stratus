@@ -137,8 +137,7 @@ func (s *GRPCServerSuite) TestReadHeadroom() {
 			s.Equal(tc.expectedCode, status.Code(err), err)
 			s.Len(records, tc.expectedRecs)
 
-			// max_records of 2 ends the tail after its one record.
-			tail, err := client.ReadOffset(context.Background(), 1, 2, time.Minute)
+			tail, err := client.ReadOffset(context.Background(), 1, 1, time.Minute)
 			s.Require().NoError(err)
 			received := 0
 			for range tail.Records() {

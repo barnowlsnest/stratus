@@ -145,8 +145,7 @@ memory you give the server.
 - **Startup reads the newest `cache_size` records** of the WAL to warm the cache; with a
   `cache_size` of 0 it reads the whole WAL. A load that takes longer than `start_timeout` fails the
   start, so raise it for a large cache or a slow disk.
-- **`ReadOffset`** sends at most `max_records` − 1 records per request, and its timeout must be
-  between 61 ms and 24 h.
+- **`ReadOffset`** timeouts must be between 61 ms and 24 h.
 - **`Delete` cannot empty the stream:** the record at `end_id` stays.
 - **`ReadOffset` messages are bounded:** each carries at most `max_batch_read_size` records and
   stops before the record that would take its encoded size past `max_read_bytes`, so a tail far
@@ -334,7 +333,9 @@ timeout expires. Unlike `ReadRange`, it does not end at the current tail: when i
 blocks until `Add` produces more records, then keeps sending. Records already deleted from under
 the reader (`start_id` below the stream's first ID) end the stream with `OUT_OF_RANGE`.
 
-The stream stops once its next ID reaches `start_id + max_records - 1`, so every request sends at most `max_records - 1` records; a `max_records` of `1` sends nothing. If it catches up with the current tail before reaching that limit, it waits for new records until the timeout or limit. To receive exactly `n` while tailing, ask for `n + 1` and stop after `n`.
+If it reaches the current tail before `max_records`, it waits for new records until the timeout. Up to
+v1.13.0 it could stop one record short, and a `max_records` of `1` sent nothing. A client that asks
+for `n + 1` to get `n` must stop after `n` itself, or it now waits for the extra record.
 
 `max_records` must be non-zero (`INVALID_ARGUMENT` otherwise). `timeout` is clamped to a floor of
 61ms and must not exceed 24h. Timeout expiry is a normal end of stream, not an error.

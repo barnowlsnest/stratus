@@ -157,8 +157,8 @@ Boundary rules, so they stay in one place:
   out a time earlier than the last stored one (wall clock, monotonic reading dropped).
 - `Delete` = `wal.TruncateContext` + `wal.CutOffsetContext`, so removal is exact and the record at
   `end_id` stays as the new first record; `Stream.Del` then removes the deleted IDs from the cache.
-- `ReadOffset` stops when `nextID >= start + max_records - 1`, so a `max_records` of 1 sends nothing
-  and a reader caught up with the tail gets one record fewer than asked.
+- `ReadOffset` sends exactly `max_records` records unless its timeout ends it first. Up to v1.13.0 it
+  could stop one short, so clients that must work with those servers ask for one more and stop themselves.
 - The gRPC server's receive limit is `grpc_max_recv_msg_size` (default 4 MiB, gRPC's own), lower
   than `wal_max_record_size` (8 MB) by default, so `Add` rejects records from just under 4 MiB.
   Clients have their own 4 MiB default: `stratusv1.WithMaxRecvMsgSize` and `stratuscli

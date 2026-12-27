@@ -257,7 +257,7 @@ func (s *ServerSuite) TestReadOffsetMessagesFitPooledBuffer() {
 	s.Require().NoError(err)
 
 	sender := &sizeSender{}
-	req := &stratusv1api.ReadOffsetRequest{StartId: 1, MaxRecords: total + 1, Timeout: durationpb.New(readOffsetWait)}
+	req := &stratusv1api.ReadOffsetRequest{StartId: 1, MaxRecords: total, Timeout: durationpb.New(readOffsetWait)}
 	s.Require().NoError(New(oneTopic{str}).ReadOffset(req, sender))
 
 	s.Equal(total, sender.records)
@@ -337,10 +337,9 @@ func (s *ServerSuite) TestReadOffsetTailsNewRecords() {
 			_, err := str.Add(context.Background(), s.newRecords(5))
 			s.Require().NoError(err)
 
-			// max_records of 11 sends IDs 1..10; see ReadOffset.
 			tails := make([]<-chan stratusv1.OutputRecord, 0, tc.tails)
 			for range tc.tails {
-				tail, readErr := client.ReadOffset(context.Background(), 1, 11, readOffsetWait)
+				tail, readErr := client.ReadOffset(context.Background(), 1, 10, readOffsetWait)
 				s.Require().NoError(readErr)
 				tails = append(tails, tail.Records())
 			}
@@ -355,6 +354,51 @@ func (s *ServerSuite) TestReadOffsetTailsNewRecords() {
 
 			for _, ch := range tails {
 				s.Equal([]uint64{6, 7, 8, 9, 10}, s.receiveIDs(ch, 5))
+			}
+		})
+	}
+}
+
+// A tail sends exactly max_records records, then ends. It used to stop one short
+// whenever a batch ended just before the last record, so a max_records of 1 sent
+// nothing.
+func (s *ServerSuite) TestReadOffsetSendsMaxRecords() {
+	tests := []struct {
+		name       string
+		maxRecords uint64
+		added      int // while the tail waits, after the 5 it starts with
+		expected   []uint64
+	}{
+		{name: "one record", maxRecords: 1, expected: []uint64{1}},
+		{name: "last record alone in its batch", maxRecords: 5, expected: []uint64{1, 2, 3, 4, 5}},
+		{name: "last record arrives while waiting", maxRecords: 6, added: 2, expected: []uint64{1, 2, 3, 4, 5, 6}},
+	}
+
+	for _, tc := range tests {
+		s.Run(tc.name, func() {
+			str, client := s.startServerWith(storage.WithMaxReadBatchSize(4))
+			_, err := str.Add(context.Background(), s.newRecords(5))
+			s.Require().NoError(err)
+
+			tail, err := client.ReadOffset(context.Background(), 1, tc.maxRecords, time.Minute)
+			s.Require().NoError(err)
+
+			var actual []uint64
+			if tc.added > 0 {
+				actual = s.receiveIDs(tail.Records(), 5)
+				_, err = str.Add(context.Background(), s.newRecords(tc.added))
+				s.Require().NoError(err)
+			}
+			// One more than expected, so this returns once the tail has ended.
+			actual = append(actual, s.receiveIDs(tail.Records(), len(tc.expected)-len(actual)+1)...)
+			s.Equal(tc.expected, actual)
+
+			select {
+			case _, open := <-tail.Records():
+				s.False(open)
+				s.NoError(tail.Err())
+			default:
+				s.Fail("the tail is still open")
 			}
 		})
 	}

@@ -178,8 +178,7 @@ func (s *ServerSuite) TestPanicFailsOnlyItsRPC() {
 	_, err := str.Add(context.Background(), s.newRecords(2))
 	s.Require().NoError(err)
 
-	// max_records of 11 sends IDs 1..10; see ReadOffset.
-	tail, err := client.ReadOffset(context.Background(), 1, 11, readOffsetWait)
+	tail, err := client.ReadOffset(context.Background(), 1, 10, readOffsetWait)
 	s.Require().NoError(err)
 	s.Equal([]uint64{1, 2}, s.receiveIDs(tail.Records(), 2))
 
