@@ -5,6 +5,7 @@ import (
 	"net"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/barnowlsnest/go-datalib/v5/pkg/ring"
 	"github.com/barnowlsnest/go-wallib/pkg/wal"
@@ -16,6 +17,7 @@ import (
 
 	stratusv1api "github.com/barnowlsnest/stratus/api/grpc/stratus/v1"
 	"github.com/barnowlsnest/stratus/cmd/app/server"
+	"github.com/barnowlsnest/stratus/cmd/cli/options"
 	"github.com/barnowlsnest/stratus/internal/dedup"
 	"github.com/barnowlsnest/stratus/internal/storage"
 	"github.com/barnowlsnest/stratus/internal/stream"
@@ -234,3 +236,19 @@ func (t oneTopic) GetOrCreate(context.Context, string, []*storage.Record) (serve
 }
 
 func (oneTopic) StopCreating() {}
+
+// A search in the TUI pages through a real server's records.
+func (s *SeedSuite) TestFindAgainstServer() {
+	client := s.startServer(5, 2)
+	m := NewModel(context.Background(), client, &options.Options{})
+
+	cmd := m.find(time.Unix(0, 1), time.Time{})
+	for _, expected := range []int{2, 4, 5} {
+		s.Require().NotNil(cmd)
+		m.Update(cmd())
+		s.Equal(statusOK, m.status.level, m.status.text)
+		s.Equal(expected, m.found.count)
+		cmd = m.nextPage()
+	}
+	s.Nil(cmd)
+}

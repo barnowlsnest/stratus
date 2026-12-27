@@ -44,5 +44,12 @@ type reconcileMsg struct {
 	err error
 }
 
+// findMsg carries one page of the search shown in found.
+type findMsg struct {
+	found *results
+	page  stratusv1.TimePage
+	err   error
+}
+
 // tickMsg drives the info refresh and the throughput meter.
 type tickMsg time.Time

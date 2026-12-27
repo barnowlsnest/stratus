@@ -41,6 +41,8 @@ const (
 	keyBottom    = "G"
 	keyFollow    = "f"
 	keyClear     = "c"
+	keyFind      = "/"
+	keyNextPage  = "n"
 )
 
 type zone int
@@ -64,6 +66,20 @@ type status struct {
 	level statusLevel
 }
 
+// results is a search by write time, shown in place of the live stream.
+type results struct {
+	start, end time.Time
+	// token asks for the next page; empty before the first and after the last.
+	token string
+	// loading is set while a page is on its way, and failed when the last one
+	// ended with an error.
+	loading bool
+	failed  bool
+	count   int
+	lines   []string
+	viewer  viewport.Model
+}
+
 // Model is the root Bubble Tea model of the stratus TUI: a live stream viewer
 // on the left, live stream info and the command menu on the right.
 type Model struct {
@@ -81,6 +97,9 @@ type Model struct {
 	viewer viewport.Model
 	lines  []string
 	follow bool
+
+	// found is the open search, nil while the live stream is shown.
+	found *results
 
 	info      stratusv1.StreamInfo
 	online    bool
@@ -139,6 +158,10 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, cmd
 
 	case tea.MouseWheelMsg:
+		if m.found != nil {
+			return m, m.found.scroll(msg)
+		}
+
 		if msg.Button == tea.MouseWheelUp {
 			m.follow = false
 		}
@@ -190,6 +213,11 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		cmd := m.handleReconcile(msg)
 
 		return m, cmd
+
+	case findMsg:
+		m.handleFind(msg)
+
+		return m, nil
 	}
 
 	return m, nil
@@ -246,6 +274,78 @@ func (m *Model) handleReconcile(msg reconcileMsg) tea.Cmd {
 	}
 
 	return fetchInfoCmd(m.ctx(), m.client)
+}
+
+// find opens a search in place of the live stream, which keeps filling behind
+// it, and loads its first page.
+func (m *Model) find(start, end time.Time) tea.Cmd {
+	m.found = &results{start: start, end: end, loading: true, viewer: viewport.New()}
+	m.resizeViewer(&m.found.viewer)
+	m.zone = zoneStream
+	m.status = status{text: "searching…", level: statusBusy}
+
+	return findCmd(m.ctx(), m.client, m.found)
+}
+
+// nextPage loads the next page of the open search, unless one is on its way or
+// there is none.
+func (m *Model) nextPage() tea.Cmd {
+	if m.found.loading || m.found.token == "" {
+		return nil
+	}
+
+	m.found.loading = true
+	m.status = status{text: "loading next page…", level: statusBusy}
+
+	return findCmd(m.ctx(), m.client, m.found)
+}
+
+// handleFind adds a page to the search it belongs to, and drops it when that
+// search was closed or replaced meanwhile.
+func (m *Model) handleFind(msg findMsg) {
+	if msg.found != m.found {
+		return
+	}
+
+	m.found.loading = false
+	m.found.failed = msg.err != nil
+	if msg.err != nil {
+		m.status = status{text: "find failed: " + reason(msg.err), level: statusFail}
+
+		return
+	}
+
+	m.found.token = msg.page.NextToken
+	m.found.add(&m.styles, msg.page.Records)
+	m.status = status{text: fmt.Sprintf("found %d records", m.found.count), level: statusOK}
+	if m.found.count == 0 {
+		m.status.text = "no records found"
+	}
+}
+
+// add appends records below those shown, without moving the view, and drops
+// the oldest rows past maxViewerLines.
+func (r *results) add(s *styles, records []stratusv1.TimedRecord) {
+	for _, record := range records {
+		r.lines = append(r.lines, foundLine(s, record))
+	}
+	r.count += len(records)
+
+	offset := r.viewer.YOffset()
+	if dropped := len(r.lines) - maxViewerLines; dropped > 0 {
+		r.lines = r.lines[dropped:]
+		offset -= dropped
+	}
+
+	r.viewer.SetContentLines(r.lines)
+	r.viewer.SetYOffset(offset)
+}
+
+func (r *results) scroll(msg tea.Msg) tea.Cmd {
+	viewer, cmd := r.viewer.Update(msg)
+	r.viewer = viewer
+
+	return cmd
 }
 
 func (m *Model) handleInfo(msg infoMsg) tea.Cmd {
@@ -312,18 +412,30 @@ func (m *Model) handleKey(msg tea.KeyPressMsg) tea.Cmd {
 		return m.handleFormKey(msg, key)
 	}
 
+	if m.found != nil {
+		switch key {
+		case keyEscape:
+			m.found = nil
+			m.status = status{text: helpLive, level: statusIdle}
+
+			return nil
+		case keyNextPage:
+			return m.nextPage()
+		}
+	}
+
+	for _, item := range m.menu {
+		if item.key == key {
+			return m.launch(item.kind)
+		}
+	}
+
 	switch key {
 	case keyInterrupt, keyQuit, keyEscape:
 		return tea.Quit
 	case keyTab, keyShiftTab:
 		m.zone = 1 - m.zone
 		return nil
-	case "a":
-		return m.launch(cmdAppend)
-	case "d":
-		return m.launch(cmdDelete)
-	case "r":
-		return m.launch(cmdReconcile)
 	case keyFollow:
 		m.follow = !m.follow
 		if m.follow {
@@ -339,18 +451,17 @@ func (m *Model) handleKey(msg tea.KeyPressMsg) tea.Cmd {
 	}
 
 	if m.zone == zoneMenu {
-		switch key {
-		case keyUp, "k":
-			m.sel = (m.sel - 1 + len(m.menu)) % len(m.menu)
+		return m.handleMenuKey(key)
+	}
+
+	if m.found != nil {
+		if key == keyEnd || key == keyBottom {
+			m.found.viewer.GotoBottom()
+
 			return nil
-		case keyDown, "j":
-			m.sel = (m.sel + 1) % len(m.menu)
-			return nil
-		case keyEnter:
-			return m.launch(m.menu[m.sel].kind)
 		}
 
-		return nil
+		return m.found.scroll(msg)
 	}
 
 	if key == keyEnd || key == keyBottom {
@@ -365,6 +476,19 @@ func (m *Model) handleKey(msg tea.KeyPressMsg) tea.Cmd {
 	m.viewer = viewer
 
 	return cmd
+}
+
+func (m *Model) handleMenuKey(key string) tea.Cmd {
+	switch key {
+	case keyUp, "k":
+		m.sel = (m.sel - 1 + len(m.menu)) % len(m.menu)
+	case keyDown, "j":
+		m.sel = (m.sel + 1) % len(m.menu)
+	case keyEnter:
+		return m.launch(m.menu[m.sel].kind)
+	}
+
+	return nil
 }
 
 func (m *Model) handleFormKey(msg tea.KeyPressMsg, key string) tea.Cmd {
@@ -431,6 +555,12 @@ func (m *Model) submit() tea.Cmd {
 		m.status = status{text: "deleting…", level: statusBusy}
 
 		return deleteCmd(m.ctx(), m.client, endID)
+	case cmdFind:
+		// The form checked both; an empty end stays a zero time.
+		start, _ := time.Parse(time.RFC3339, values[0])
+		end, _ := time.Parse(time.RFC3339, values[1])
+
+		return m.find(start, end)
 	case cmdReconcile:
 	}
 
@@ -460,9 +590,11 @@ func (m *Model) refollow() {
 func (m *Model) resize(width, height int) {
 	m.width, m.height, m.ready = width, height, true
 
-	m.viewer.SetWidth(m.streamWidthOuter() - 2)
-	m.viewer.SetHeight(max(1, m.bodyHeight()-3))
+	m.resizeViewer(&m.viewer)
 	m.viewer.SetContentLines(m.lines)
+	if m.found != nil {
+		m.resizeViewer(&m.found.viewer)
+	}
 
 	if m.form != nil {
 		for i := range m.form.fields {
@@ -473,6 +605,12 @@ func (m *Model) resize(width, height int) {
 	if m.follow {
 		m.viewer.GotoBottom()
 	}
+}
+
+// resizeViewer fits a viewer into the left panel.
+func (m *Model) resizeViewer(viewer *viewport.Model) {
+	viewer.SetWidth(m.streamWidthOuter() - 2)
+	viewer.SetHeight(max(1, m.bodyHeight()-3))
 }
 
 // bodyHeight is the height left for the panels once the header, the status bar

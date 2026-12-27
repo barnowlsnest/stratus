@@ -247,9 +247,10 @@ stratuscli --tui --host 127.0.0.1 --port 8000
 │                                               ││▶ APPEND             [a]│
 │                                               ││  DELETE             [d]│
 │                                               ││  RECONCILE          [r]│
+│                                               ││  FIND               [/]│
 └───────────────────────────────────────────────┘└────────────────────────┘
 ◆ appended #6 (0 duplicate)                          buf 7/5000 · 23:04:07
-tab focus · ↑↓ select · enter run · f follow · c clear · q quit
+tab focus · ↑↓ select · enter run · / find · f follow · c clear · q quit
 ```
 
 **Stream viewer** — seeds with the last 200 records, then tails live: new records appear as any
@@ -261,7 +262,13 @@ stream under it.
 held, cache and WAL counts, the cache-vs-disk split, throughput and the last sync time. The header
 shows link state; a lost connection is reported in the viewer and the indicator turns red.
 
-**Commands** — `APPEND` and `DELETE` open a small form in the panel; `RECONCILE` runs straight
+**Find** — `/` asks for a start time and an end time in RFC 3339; an empty end reads every record
+since the start. The records found take the viewer's place, with their write time in UTC, while the
+live stream keeps filling behind them. `n` loads the next page below; the panel keeps the newest 5,000
+rows. `esc` returns to the live stream. If a page fails with `OUT_OF_RANGE` because its records were
+deleted, search again.
+
+**Commands** — `APPEND`, `DELETE` and `FIND` open a small form in the panel; `RECONCILE` runs straight
 away. Outcomes and errors land in the status bar, with the gRPC boilerplate stripped. A successful
 `DELETE` marks the truncation in the viewer and resumes follow, so a paused viewer snaps back to
 what the stream still holds.
@@ -272,10 +279,12 @@ what the stream still holds.
 | `↑` `↓` `k` `j`    | select a command (menu focused)                       |
 | `enter`            | run the selected command                              |
 | `a` `d` `r`        | append / delete / reconcile without touching the menu |
+| `/`                | find records by write time                            |
+| `n`                | next page (results open)                              |
 | `f`                | toggle follow; scrolling or the wheel pauses it       |
 | `G` `end`          | jump back to the newest record and resume following   |
 | `c`                | clear the viewer scrollback                           |
-| `q` `esc` `ctrl+c` | quit                                                  |
+| `q` `esc` `ctrl+c` | quit; with results open, `esc` closes them instead    |
 
 In a form: `tab` / `shift+tab` move between fields, `enter` submits, `esc` aborts. Numeric fields
 are validated before the call is made.

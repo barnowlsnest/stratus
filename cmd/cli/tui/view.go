@@ -9,6 +9,14 @@ import (
 	"charm.land/lipgloss/v2"
 )
 
+// Help bar texts used more than once.
+const (
+	helpArrows = "↑↓"
+	helpFocus  = "focus"
+	helpQuit   = "quit"
+	helpLive   = "live stream"
+)
+
 // pulseFrames animate the link indicator so the header shows the UI is live.
 var pulseFrames = []string{"◢", "◣", "◤", "◥"}
 
@@ -65,6 +73,10 @@ func (m *Model) header() string {
 }
 
 func (m *Model) streamPanel() string {
+	if m.found != nil {
+		return m.styles.panelBox(m.found.title(), m.streamWidthOuter(), m.bodyHeight(), m.zone == zoneStream, m.found.viewer.View())
+	}
+
 	mode := "PAUSED"
 	if m.follow {
 		mode = "LIVE"
@@ -73,6 +85,21 @@ func (m *Model) streamPanel() string {
 	title := fmt.Sprintf("STREAM ▏ %s ▏ rx %s ▏ %.1f rec/s", mode, humanCount(m.received), m.flux)
 
 	return m.styles.panelBox(title, m.streamWidthOuter(), m.bodyHeight(), m.zone == zoneStream, m.viewer.View())
+}
+
+// title says how many records were found and whether there are more.
+func (r *results) title() string {
+	state := "end"
+	switch {
+	case r.loading:
+		state = "loading…"
+	case r.failed:
+		state = "failed"
+	case r.token != "":
+		state = "more [" + keyNextPage + "]"
+	}
+
+	return fmt.Sprintf("FIND ▏ %d records ▏ %s", r.count, state)
 }
 
 func (m *Model) sidePanel() string {
@@ -183,13 +210,25 @@ func (m *Model) helpBar() string {
 	s := &m.styles
 
 	keys := [][2]string{
-		{keyTab, "focus"},
-		{"↑↓", "select"},
+		{keyTab, helpFocus},
+		{helpArrows, "select"},
 		{keyEnter, "run"},
 		{"a/d/r", "append/delete/reconcile"},
+		{keyFind, "find"},
 		{keyFollow, "follow"},
 		{keyClear, "clear"},
-		{keyQuit, "quit"},
+		{keyQuit, helpQuit},
+	}
+
+	if m.found != nil {
+		keys = [][2]string{
+			{helpArrows, "scroll"},
+			{keyNextPage, "next page"},
+			{keyEscape, helpLive},
+			{keyTab, helpFocus},
+			{keyFind, "find again"},
+			{keyQuit, helpQuit},
+		}
 	}
 
 	if m.form != nil {

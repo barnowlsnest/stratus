@@ -131,6 +131,20 @@ func deleteCmd(ctx context.Context, client *stratusv1.Client, endID uint64) tea.
 	}
 }
 
+// findCmd loads the next page of found, or its first one.
+func findCmd(ctx context.Context, client *stratusv1.Client, found *results) tea.Cmd {
+	start, end, token := found.start, found.end, found.token
+
+	return func() tea.Msg {
+		callCtx, cancel := context.WithTimeout(ctx, callTimeout)
+		defer cancel()
+
+		page, err := client.FindByTime(callCtx, start, end, token)
+
+		return findMsg{found: found, page: page, err: err}
+	}
+}
+
 func reconcileCmd(ctx context.Context, client *stratusv1.Client) tea.Cmd {
 	return func() tea.Msg {
 		callCtx, cancel := context.WithTimeout(ctx, callTimeout)
