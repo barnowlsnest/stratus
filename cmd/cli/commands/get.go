@@ -11,10 +11,10 @@ import (
 )
 
 type getOptions struct {
-	StartID     string        `name:"start-id" usage:"id of the first record to read"`
-	EndID       string        `name:"end-id" usage:"id of the last record to read"`
+	StartID     string        `name:"start-id" short:"s" required:"true" usage:"id of the first record to read"`
+	EndID       string        `name:"end-id" short:"e" required:"true" usage:"id of the last record to read"`
 	ReadTimeout time.Duration `name:"read-timeout" default:"5s" usage:"timeout for reading new records (default 5s)"`
-	Topic       string        `name:"topic" usage:"topic to use; empty is the default stream"`
+	Topic       string        `name:"topic" short:"t" usage:"topic to use; empty is the default stream"`
 }
 
 func NewGet(client *stratusv1.Client) (*cobra.Command, error) {
@@ -26,7 +26,7 @@ func NewGet(client *stratusv1.Client) (*cobra.Command, error) {
 	}
 
 	opts := new(getOptions)
-	load, err := bindOptions(getCmd, opts, flagStartID, flagEndID)
+	load, err := bindOptions(getCmd, opts)
 	if err != nil {
 		return nil, err
 	}
@@ -46,12 +46,12 @@ func runGetFunc(client *stratusv1.Client, opts *getOptions, load func() error) f
 			return err
 		}
 
-		startID, err := parseUint(flagStartID, opts.StartID)
+		startID, err := parseUint("start-id", opts.StartID)
 		if err != nil {
 			return err
 		}
 
-		endID, err := parseUint(flagEndID, opts.EndID)
+		endID, err := parseUint("end-id", opts.EndID)
 		if err != nil {
 			return err
 		}

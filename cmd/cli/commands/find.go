@@ -11,10 +11,10 @@ import (
 )
 
 type findOptions struct {
-	StartTime string `name:"start-time" usage:"earliest write time, RFC 3339, e.g. 2026-01-02T09:00:00Z"`
+	StartTime string `name:"start-time" required:"true" usage:"earliest write time, RFC 3339, e.g. 2026-01-02T09:00:00Z"`
 	EndTime   string `name:"end-time" usage:"latest write time, RFC 3339, itself included; empty reads every record since --start-time"`
 	PageToken string `name:"page-token" usage:"next_token of the previous page, used with the same times and topic"`
-	Topic     string `name:"topic" usage:"topic to use; empty is the default stream"`
+	Topic     string `name:"topic" short:"t" usage:"topic to use; empty is the default stream"`
 }
 
 func NewFind(client *stratusv1.Client) (*cobra.Command, error) {
@@ -25,7 +25,7 @@ func NewFind(client *stratusv1.Client) (*cobra.Command, error) {
 	}
 
 	opts := new(findOptions)
-	load, err := bindOptions(findCmd, opts, flagStartTime)
+	load, err := bindOptions(findCmd, opts)
 	if err != nil {
 		return nil, err
 	}
@@ -45,12 +45,12 @@ func runFindFunc(client *stratusv1.Client, opts *findOptions, load func() error)
 			return err
 		}
 
-		start, err := parseTime(flagStartTime, opts.StartTime)
+		start, err := parseTime("start-time", opts.StartTime)
 		if err != nil {
 			return err
 		}
 
-		end, err := parseTime(flagEndTime, opts.EndTime)
+		end, err := parseTime("end-time", opts.EndTime)
 		if err != nil {
 			return err
 		}

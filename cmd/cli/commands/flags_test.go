@@ -76,12 +76,12 @@ func (s *FlagsSuite) TestFlags() {
 			expected: &pb.ReadOffsetRequest{StartId: 3, MaxRecords: math.MaxUint64, Timeout: fiveSeconds}},
 		{name: "delete", make: NewDelete, args: []string{"-e", "4", "-t", "orders"},
 			expected: &pb.DeleteRequest{EndId: 4, Topic: "orders"}},
-		{name: "add without data", make: NewAdd, args: []string{"-k", "1"}, expectedErr: flagData},
+		{name: "add without data", make: NewAdd, args: []string{"-k", "1"}, expectedErr: "data"},
 		{name: "add with bad key", make: NewAdd, args: []string{"-k", "x", "-d", "a"}, expectedErr: "invalid --key"},
-		{name: "addfile without file", make: NewAddFile, expectedErr: flagInputFile},
-		{name: "get without end", make: NewGet, args: []string{"-s", "1"}, expectedErr: flagEndID},
-		{name: "offset without max", make: NewOffset, args: []string{"-s", "1"}, expectedErr: flagMaxRecords},
-		{name: "delete without end", make: NewDelete, expectedErr: flagEndID},
+		{name: "addfile without file", make: NewAddFile, expectedErr: "input-file"},
+		{name: "get without end", make: NewGet, args: []string{"-s", "1"}, expectedErr: "end-id"},
+		{name: "offset without max", make: NewOffset, args: []string{"-s", "1"}, expectedErr: "max-records"},
+		{name: "delete without end", make: NewDelete, expectedErr: "end-id"},
 		{name: "delete with negative end", make: NewDelete, args: []string{"-e", "-1"}, expectedErr: "invalid --end-id"},
 	}
 

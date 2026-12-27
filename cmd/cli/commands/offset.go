@@ -11,10 +11,10 @@ import (
 )
 
 type offsetOptions struct {
-	StartID     string        `name:"start-id" usage:"id of the first record to read"`
-	MaxRecords  string        `name:"max-records" usage:"maximum number of records to read before exiting"`
+	StartID     string        `name:"start-id" short:"s" required:"true" usage:"id of the first record to read"`
+	MaxRecords  string        `name:"max-records" short:"m" required:"true" usage:"maximum number of records to read before exiting"`
 	ReadTimeout time.Duration `name:"read-timeout" default:"5s" usage:"maximum duration to wait for new records before exiting (default 5s)"`
-	Topic       string        `name:"topic" usage:"topic to use; empty is the default stream"`
+	Topic       string        `name:"topic" short:"t" usage:"topic to use; empty is the default stream"`
 }
 
 func NewOffset(client *stratusv1.Client) (*cobra.Command, error) {
@@ -26,7 +26,7 @@ func NewOffset(client *stratusv1.Client) (*cobra.Command, error) {
 	}
 
 	opts := new(offsetOptions)
-	load, err := bindOptions(tailCmd, opts, flagStartID, flagMaxRecords)
+	load, err := bindOptions(tailCmd, opts)
 	if err != nil {
 		return nil, err
 	}
@@ -46,12 +46,12 @@ func runOffsetFunc(client *stratusv1.Client, opts *offsetOptions, load func() er
 			return err
 		}
 
-		startID, err := parseUint(flagStartID, opts.StartID)
+		startID, err := parseUint("start-id", opts.StartID)
 		if err != nil {
 			return err
 		}
 
-		maxRecords, err := parseUint(flagMaxRecords, opts.MaxRecords)
+		maxRecords, err := parseUint("max-records", opts.MaxRecords)
 		if err != nil {
 			return err
 		}

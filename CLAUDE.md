@@ -207,8 +207,8 @@ record deleted after the first page began. A page is bounded by `max_range_recor
 - Durations cross the API as `google.protobuf.Duration` (`durationpb`) and `time.Duration` in the
   client DTOs — never a bare nanosecond integer.
 - Every binary in `cmd/` takes its settings from a tagged struct resolved by `go-configlib` (flag, then
-  uppercased env var, then default). `stratuscli`'s subcommands do so through `bindOptions`, which adds the
-  short flags and required checks go-configlib lacks; IDs are string fields, as it has no `uint64`.
+  uppercased env var, then default). `stratuscli`'s subcommands do so through `bindOptions`, which reads
+  two tags go-configlib lacks, `short` and `required`; IDs are string fields, as it has no `uint64`.
 - Dependencies are constructor options (`storage.WithWAL`, `stream.WithCache`, …), validated in `New`.
 - `golangci-lint` runs with `--fix` and enables `funlen`, `gocyclo`, `dupl`, `lll`, `gosec` among
   others — keep functions under 100 lines and lines under 150 chars.

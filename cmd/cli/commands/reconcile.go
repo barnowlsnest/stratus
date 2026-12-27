@@ -9,7 +9,7 @@ import (
 )
 
 type reconcileOptions struct {
-	Topic string `name:"topic" usage:"topic to use; empty is the default stream"`
+	Topic string `name:"topic" short:"t" usage:"topic to use; empty is the default stream"`
 }
 
 func NewReconcileCache(client *stratusv1.Client) (*cobra.Command, error) {

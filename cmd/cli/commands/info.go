@@ -9,7 +9,7 @@ import (
 )
 
 type infoOptions struct {
-	Topic string `name:"topic" usage:"topic to use; empty is the default stream"`
+	Topic string `name:"topic" short:"t" usage:"topic to use; empty is the default stream"`
 }
 
 func NewInfo(client *stratusv1.Client) (*cobra.Command, error) {

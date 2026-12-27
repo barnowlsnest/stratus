@@ -9,9 +9,9 @@ import (
 )
 
 type addOptions struct {
-	Key   string `name:"key" usage:"dedup key"`
-	Data  string `name:"data" usage:"data to add"`
-	Topic string `name:"topic" usage:"topic to use; empty is the default stream"`
+	Key   string `name:"key" short:"k" required:"true" usage:"dedup key"`
+	Data  string `name:"data" short:"d" required:"true" usage:"data to add"`
+	Topic string `name:"topic" short:"t" usage:"topic to use; empty is the default stream"`
 }
 
 func NewAdd(client *stratusv1.Client) (*cobra.Command, error) {
@@ -23,7 +23,7 @@ func NewAdd(client *stratusv1.Client) (*cobra.Command, error) {
 	}
 
 	opts := new(addOptions)
-	load, err := bindOptions(addCmd, opts, flagKey, flagData)
+	load, err := bindOptions(addCmd, opts)
 	if err != nil {
 		return nil, err
 	}
@@ -43,7 +43,7 @@ func runAddFunc(client *stratusv1.Client, opts *addOptions, load func() error) f
 			return err
 		}
 
-		key, err := parseUint(flagKey, opts.Key)
+		key, err := parseUint("key", opts.Key)
 		if err != nil {
 			return err
 		}

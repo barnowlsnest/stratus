@@ -80,8 +80,8 @@ func (d *RawData) UnmarshalYAML(node *yaml.Node) error {
 }
 
 type addFileOptions struct {
-	InputFile string `name:"input-file" usage:"file to read data from"`
-	Topic     string `name:"topic" usage:"topic to use; empty is the default stream"`
+	InputFile string `name:"input-file" short:"f" required:"true" usage:"file to read data from"`
+	Topic     string `name:"topic" short:"t" usage:"topic to use; empty is the default stream"`
 }
 
 func NewAddFile(client *stratusv1.Client) (*cobra.Command, error) {
@@ -93,12 +93,12 @@ func NewAddFile(client *stratusv1.Client) (*cobra.Command, error) {
 	}
 
 	opts := new(addFileOptions)
-	load, err := bindOptions(addFileCmd, opts, flagInputFile)
+	load, err := bindOptions(addFileCmd, opts)
 	if err != nil {
 		return nil, err
 	}
 	addFileCmd.RunE = runAddFileFunc(client, opts, load)
-	if err := addFileCmd.MarkFlagFilename(flagInputFile, "json", "yaml", "yml", "csv"); err != nil {
+	if err := addFileCmd.MarkFlagFilename("input-file", "json", "yaml", "yml", "csv"); err != nil {
 		return nil, err
 	}
 

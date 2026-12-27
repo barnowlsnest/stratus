@@ -2,6 +2,7 @@ package commands
 
 import (
 	"fmt"
+	"reflect"
 	"strconv"
 	"time"
 
@@ -11,35 +12,19 @@ import (
 	"github.com/spf13/viper"
 )
 
+// Tags of the option structs besides go-configlib's own, for what it does not
+// support: short:"s" is a flag's one-letter form, required:"true" makes the
+// command fail without the flag.
 const (
-	flagKey        = "key"
-	flagData       = "data"
-	flagEndID      = "end-id"
-	flagStartID    = "start-id"
-	flagMaxRecords = "max-records"
-	flagInputFile  = "input-file"
-	flagTopic      = "topic"
-	flagStartTime  = "start-time"
-	flagEndTime    = "end-time"
+	tagName     = "name"
+	tagShort    = "short"
+	tagRequired = "required"
 )
 
-// shorthands are the one-letter forms of the commands' flags, which
-// go-configlib does not set.
-var shorthands = map[string]string{
-	flagKey:        "k",
-	flagData:       "d",
-	flagEndID:      "e",
-	flagStartID:    "s",
-	flagMaxRecords: "m",
-	flagInputFile:  "f",
-	flagTopic:      "t",
-}
-
 // bindOptions registers the flags of opts, a pointer to a struct with
-// go-configlib tags, on cmd and marks those in required. The returned load
-// fills opts from the flags, environment variables and defaults; call it when
-// the command runs.
-func bindOptions(cmd *cobra.Command, opts any, required ...string) (load func() error, err error) {
+// go-configlib tags, on cmd. The returned load fills opts from the flags,
+// environment variables and defaults; call it when the command runs.
+func bindOptions[T any](cmd *cobra.Command, opts *T) (load func() error, err error) {
 	config := viper.New()
 	flags := pflag.NewFlagSet(cmd.Name(), pflag.ContinueOnError)
 	if err := configs.Register(config, flags, opts); err != nil {
@@ -49,13 +34,18 @@ func bindOptions(cmd *cobra.Command, opts any, required ...string) (load func() 
 		return nil, fmt.Errorf("bind flags of %s: %w", cmd.Name(), err)
 	}
 
-	flags.VisitAll(func(f *pflag.Flag) {
-		f.Shorthand = shorthands[f.Name]
+	for _, field := range reflect.VisibleFields(reflect.TypeFor[T]()) {
+		f := flags.Lookup(field.Tag.Get(tagName))
+		if f == nil {
+			continue
+		}
+
+		f.Shorthand = field.Tag.Get(tagShort)
 		cmd.Flags().AddFlag(f)
-	})
-	for _, name := range required {
-		if err := cmd.MarkFlagRequired(name); err != nil {
-			return nil, err
+		if field.Tag.Get(tagRequired) == "true" {
+			if err := cmd.MarkFlagRequired(f.Name); err != nil {
+				return nil, err
+			}
 		}
 	}
 

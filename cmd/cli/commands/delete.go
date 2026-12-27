@@ -9,8 +9,8 @@ import (
 )
 
 type deleteOptions struct {
-	EndID string `name:"end-id" usage:"id of the record to truncate the stream to"`
-	Topic string `name:"topic" usage:"topic to use; empty is the default stream"`
+	EndID string `name:"end-id" short:"e" required:"true" usage:"id of the record to truncate the stream to"`
+	Topic string `name:"topic" short:"t" usage:"topic to use; empty is the default stream"`
 }
 
 func NewDelete(client *stratusv1.Client) (*cobra.Command, error) {
@@ -22,7 +22,7 @@ func NewDelete(client *stratusv1.Client) (*cobra.Command, error) {
 	}
 
 	opts := new(deleteOptions)
-	load, err := bindOptions(deleteCmd, opts, flagEndID)
+	load, err := bindOptions(deleteCmd, opts)
 	if err != nil {
 		return nil, err
 	}
@@ -42,7 +42,7 @@ func runDeleteFunc(client *stratusv1.Client, opts *deleteOptions, load func() er
 			return err
 		}
 
-		endID, err := parseUint(flagEndID, opts.EndID)
+		endID, err := parseUint("end-id", opts.EndID)
 		if err != nil {
 			return err
 		}
