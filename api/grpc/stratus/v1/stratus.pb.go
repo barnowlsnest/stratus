@@ -10,7 +10,7 @@ import (
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
 	durationpb "google.golang.org/protobuf/types/known/durationpb"
-	_ "google.golang.org/protobuf/types/known/timestamppb"
+	timestamppb "google.golang.org/protobuf/types/known/timestamppb"
 	reflect "reflect"
 	sync "sync"
 	unsafe "unsafe"
@@ -722,6 +722,194 @@ func (x *ReadResponse) GetRecords() []*OutputRecord {
 	return nil
 }
 
+type FindByTimeRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// start is the earliest write time to return. Required.
+	Start *timestamppb.Timestamp `protobuf:"bytes,1,opt,name=start,proto3" json:"start,omitempty"`
+	// end is the latest write time to return, itself included. Unset or zero
+	// returns every record since start.
+	End *timestamppb.Timestamp `protobuf:"bytes,2,opt,name=end,proto3" json:"end,omitempty"`
+	// token is next_token of the previous page, sent with the same start, end and
+	// topic; empty asks for the first page.
+	Token string `protobuf:"bytes,3,opt,name=token,proto3" json:"token,omitempty"`
+	// topic names the stream; empty is the default stream.
+	Topic         string `protobuf:"bytes,4,opt,name=topic,proto3" json:"topic,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *FindByTimeRequest) Reset() {
+	*x = FindByTimeRequest{}
+	mi := &file_stratus_v1_stratus_proto_msgTypes[13]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *FindByTimeRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*FindByTimeRequest) ProtoMessage() {}
+
+func (x *FindByTimeRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_stratus_v1_stratus_proto_msgTypes[13]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use FindByTimeRequest.ProtoReflect.Descriptor instead.
+func (*FindByTimeRequest) Descriptor() ([]byte, []int) {
+	return file_stratus_v1_stratus_proto_rawDescGZIP(), []int{13}
+}
+
+func (x *FindByTimeRequest) GetStart() *timestamppb.Timestamp {
+	if x != nil {
+		return x.Start
+	}
+	return nil
+}
+
+func (x *FindByTimeRequest) GetEnd() *timestamppb.Timestamp {
+	if x != nil {
+		return x.End
+	}
+	return nil
+}
+
+func (x *FindByTimeRequest) GetToken() string {
+	if x != nil {
+		return x.Token
+	}
+	return ""
+}
+
+func (x *FindByTimeRequest) GetTopic() string {
+	if x != nil {
+		return x.Topic
+	}
+	return ""
+}
+
+type FindByTimeResponse struct {
+	state   protoimpl.MessageState `protogen:"open.v1"`
+	Records []*TimedRecord         `protobuf:"bytes,1,rep,name=records,proto3" json:"records,omitempty"`
+	// next_token asks for the next page; empty on the last one.
+	NextToken     string `protobuf:"bytes,2,opt,name=next_token,json=nextToken,proto3" json:"next_token,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *FindByTimeResponse) Reset() {
+	*x = FindByTimeResponse{}
+	mi := &file_stratus_v1_stratus_proto_msgTypes[14]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *FindByTimeResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*FindByTimeResponse) ProtoMessage() {}
+
+func (x *FindByTimeResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_stratus_v1_stratus_proto_msgTypes[14]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use FindByTimeResponse.ProtoReflect.Descriptor instead.
+func (*FindByTimeResponse) Descriptor() ([]byte, []int) {
+	return file_stratus_v1_stratus_proto_rawDescGZIP(), []int{14}
+}
+
+func (x *FindByTimeResponse) GetRecords() []*TimedRecord {
+	if x != nil {
+		return x.Records
+	}
+	return nil
+}
+
+func (x *FindByTimeResponse) GetNextToken() string {
+	if x != nil {
+		return x.NextToken
+	}
+	return ""
+}
+
+type TimedRecord struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	Id    uint64                 `protobuf:"varint,1,opt,name=id,proto3" json:"id,omitempty"`
+	// written_at is the server's time when it wrote the record.
+	WrittenAt     *timestamppb.Timestamp `protobuf:"bytes,2,opt,name=written_at,json=writtenAt,proto3" json:"written_at,omitempty"`
+	RawData       []byte                 `protobuf:"bytes,16,opt,name=raw_data,json=rawData,proto3" json:"raw_data,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *TimedRecord) Reset() {
+	*x = TimedRecord{}
+	mi := &file_stratus_v1_stratus_proto_msgTypes[15]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *TimedRecord) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*TimedRecord) ProtoMessage() {}
+
+func (x *TimedRecord) ProtoReflect() protoreflect.Message {
+	mi := &file_stratus_v1_stratus_proto_msgTypes[15]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use TimedRecord.ProtoReflect.Descriptor instead.
+func (*TimedRecord) Descriptor() ([]byte, []int) {
+	return file_stratus_v1_stratus_proto_rawDescGZIP(), []int{15}
+}
+
+func (x *TimedRecord) GetId() uint64 {
+	if x != nil {
+		return x.Id
+	}
+	return 0
+}
+
+func (x *TimedRecord) GetWrittenAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.WrittenAt
+	}
+	return nil
+}
+
+func (x *TimedRecord) GetRawData() []byte {
+	if x != nil {
+		return x.RawData
+	}
+	return nil
+}
+
 type DeleteRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	EndId uint64                 `protobuf:"varint,1,opt,name=end_id,json=endId,proto3" json:"end_id,omitempty"`
@@ -733,7 +921,7 @@ type DeleteRequest struct {
 
 func (x *DeleteRequest) Reset() {
 	*x = DeleteRequest{}
-	mi := &file_stratus_v1_stratus_proto_msgTypes[13]
+	mi := &file_stratus_v1_stratus_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -745,7 +933,7 @@ func (x *DeleteRequest) String() string {
 func (*DeleteRequest) ProtoMessage() {}
 
 func (x *DeleteRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_stratus_v1_stratus_proto_msgTypes[13]
+	mi := &file_stratus_v1_stratus_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -758,7 +946,7 @@ func (x *DeleteRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeleteRequest.ProtoReflect.Descriptor instead.
 func (*DeleteRequest) Descriptor() ([]byte, []int) {
-	return file_stratus_v1_stratus_proto_rawDescGZIP(), []int{13}
+	return file_stratus_v1_stratus_proto_rawDescGZIP(), []int{16}
 }
 
 func (x *DeleteRequest) GetEndId() uint64 {
@@ -785,7 +973,7 @@ type DeleteResponse struct {
 
 func (x *DeleteResponse) Reset() {
 	*x = DeleteResponse{}
-	mi := &file_stratus_v1_stratus_proto_msgTypes[14]
+	mi := &file_stratus_v1_stratus_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -797,7 +985,7 @@ func (x *DeleteResponse) String() string {
 func (*DeleteResponse) ProtoMessage() {}
 
 func (x *DeleteResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_stratus_v1_stratus_proto_msgTypes[14]
+	mi := &file_stratus_v1_stratus_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -810,7 +998,7 @@ func (x *DeleteResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeleteResponse.ProtoReflect.Descriptor instead.
 func (*DeleteResponse) Descriptor() ([]byte, []int) {
-	return file_stratus_v1_stratus_proto_rawDescGZIP(), []int{14}
+	return file_stratus_v1_stratus_proto_rawDescGZIP(), []int{17}
 }
 
 func (x *DeleteResponse) GetDeletedRecords() *Range {
@@ -877,13 +1065,27 @@ const file_stratus_v1_stratus_proto_rawDesc = "" +
 	"\x0estream_records\x18\x02 \x01(\v2\x11.stratus.v1.RangeR\rstreamRecords\x12+\n" +
 	"\x11duplicate_records\x18\x03 \x01(\x04R\x10duplicateRecords\"B\n" +
 	"\fReadResponse\x122\n" +
-	"\arecords\x18\x01 \x03(\v2\x18.stratus.v1.OutputRecordR\arecords\"<\n" +
+	"\arecords\x18\x01 \x03(\v2\x18.stratus.v1.OutputRecordR\arecords\"\x9f\x01\n" +
+	"\x11FindByTimeRequest\x120\n" +
+	"\x05start\x18\x01 \x01(\v2\x1a.google.protobuf.TimestampR\x05start\x12,\n" +
+	"\x03end\x18\x02 \x01(\v2\x1a.google.protobuf.TimestampR\x03end\x12\x14\n" +
+	"\x05token\x18\x03 \x01(\tR\x05token\x12\x14\n" +
+	"\x05topic\x18\x04 \x01(\tR\x05topic\"f\n" +
+	"\x12FindByTimeResponse\x121\n" +
+	"\arecords\x18\x01 \x03(\v2\x17.stratus.v1.TimedRecordR\arecords\x12\x1d\n" +
+	"\n" +
+	"next_token\x18\x02 \x01(\tR\tnextToken\"y\n" +
+	"\vTimedRecord\x12\x0e\n" +
+	"\x02id\x18\x01 \x01(\x04R\x02id\x129\n" +
+	"\n" +
+	"written_at\x18\x02 \x01(\v2\x1a.google.protobuf.TimestampR\twrittenAt\x12\x19\n" +
+	"\braw_data\x18\x10 \x01(\fR\arawDataJ\x04\b\x03\x10\x10\"<\n" +
 	"\rDeleteRequest\x12\x15\n" +
 	"\x06end_id\x18\x01 \x01(\x04R\x05endId\x12\x14\n" +
 	"\x05topic\x18\x02 \x01(\tR\x05topic\"\x86\x01\n" +
 	"\x0eDeleteResponse\x12:\n" +
 	"\x0fdeleted_records\x18\x01 \x01(\v2\x11.stratus.v1.RangeR\x0edeletedRecords\x128\n" +
-	"\x0estream_records\x18\x02 \x01(\v2\x11.stratus.v1.RangeR\rstreamRecords2\xc5\x03\n" +
+	"\x0estream_records\x18\x02 \x01(\v2\x11.stratus.v1.RangeR\rstreamRecords2\x92\x04\n" +
 	"\rStreamService\x12?\n" +
 	"\x06Delete\x12\x19.stratus.v1.DeleteRequest\x1a\x1a.stratus.v1.DeleteResponse\x126\n" +
 	"\x03Add\x12\x16.stratus.v1.AddRequest\x1a\x17.stratus.v1.AddResponse\x12C\n" +
@@ -891,7 +1093,9 @@ const file_stratus_v1_stratus_proto_rawDesc = "" +
 	"\x0eReconcileCache\x12!.stratus.v1.ReconcileCacheRequest\x1a\".stratus.v1.ReconcileCacheResponse\x12T\n" +
 	"\rGetStreamInfo\x12 .stratus.v1.GetStreamInfoRequest\x1a!.stratus.v1.GetStreamInfoResponse\x12G\n" +
 	"\n" +
-	"ReadOffset\x12\x1d.stratus.v1.ReadOffsetRequest\x1a\x18.stratus.v1.ReadResponse0\x01B7Z5github.com/barnowlsnest/stratus/api/grpc/v1;stratusv1b\x06proto3"
+	"ReadOffset\x12\x1d.stratus.v1.ReadOffsetRequest\x1a\x18.stratus.v1.ReadResponse0\x01\x12K\n" +
+	"\n" +
+	"FindByTime\x12\x1d.stratus.v1.FindByTimeRequest\x1a\x1e.stratus.v1.FindByTimeResponseB7Z5github.com/barnowlsnest/stratus/api/grpc/v1;stratusv1b\x06proto3"
 
 var (
 	file_stratus_v1_stratus_proto_rawDescOnce sync.Once
@@ -905,7 +1109,7 @@ func file_stratus_v1_stratus_proto_rawDescGZIP() []byte {
 	return file_stratus_v1_stratus_proto_rawDescData
 }
 
-var file_stratus_v1_stratus_proto_msgTypes = make([]protoimpl.MessageInfo, 15)
+var file_stratus_v1_stratus_proto_msgTypes = make([]protoimpl.MessageInfo, 18)
 var file_stratus_v1_stratus_proto_goTypes = []any{
 	(*GetStreamInfoRequest)(nil),   // 0: stratus.v1.GetStreamInfoRequest
 	(*GetStreamInfoResponse)(nil),  // 1: stratus.v1.GetStreamInfoResponse
@@ -920,39 +1124,49 @@ var file_stratus_v1_stratus_proto_goTypes = []any{
 	(*AddRequest)(nil),             // 10: stratus.v1.AddRequest
 	(*AddResponse)(nil),            // 11: stratus.v1.AddResponse
 	(*ReadResponse)(nil),           // 12: stratus.v1.ReadResponse
-	(*DeleteRequest)(nil),          // 13: stratus.v1.DeleteRequest
-	(*DeleteResponse)(nil),         // 14: stratus.v1.DeleteResponse
-	(*durationpb.Duration)(nil),    // 15: google.protobuf.Duration
+	(*FindByTimeRequest)(nil),      // 13: stratus.v1.FindByTimeRequest
+	(*FindByTimeResponse)(nil),     // 14: stratus.v1.FindByTimeResponse
+	(*TimedRecord)(nil),            // 15: stratus.v1.TimedRecord
+	(*DeleteRequest)(nil),          // 16: stratus.v1.DeleteRequest
+	(*DeleteResponse)(nil),         // 17: stratus.v1.DeleteResponse
+	(*durationpb.Duration)(nil),    // 18: google.protobuf.Duration
+	(*timestamppb.Timestamp)(nil),  // 19: google.protobuf.Timestamp
 }
 var file_stratus_v1_stratus_proto_depIdxs = []int32{
 	2,  // 0: stratus.v1.GetStreamInfoResponse.info:type_name -> stratus.v1.StreamInfo
 	6,  // 1: stratus.v1.StreamInfo.range:type_name -> stratus.v1.Range
 	6,  // 2: stratus.v1.ReconcileCacheResponse.range:type_name -> stratus.v1.Range
-	15, // 3: stratus.v1.ReadOffsetRequest.timeout:type_name -> google.protobuf.Duration
-	15, // 4: stratus.v1.ReadRangeRequest.timeout:type_name -> google.protobuf.Duration
+	18, // 3: stratus.v1.ReadOffsetRequest.timeout:type_name -> google.protobuf.Duration
+	18, // 4: stratus.v1.ReadRangeRequest.timeout:type_name -> google.protobuf.Duration
 	5,  // 5: stratus.v1.AddRequest.records:type_name -> stratus.v1.InputRecord
 	6,  // 6: stratus.v1.AddResponse.added_records:type_name -> stratus.v1.Range
 	6,  // 7: stratus.v1.AddResponse.stream_records:type_name -> stratus.v1.Range
 	7,  // 8: stratus.v1.ReadResponse.records:type_name -> stratus.v1.OutputRecord
-	6,  // 9: stratus.v1.DeleteResponse.deleted_records:type_name -> stratus.v1.Range
-	6,  // 10: stratus.v1.DeleteResponse.stream_records:type_name -> stratus.v1.Range
-	13, // 11: stratus.v1.StreamService.Delete:input_type -> stratus.v1.DeleteRequest
-	10, // 12: stratus.v1.StreamService.Add:input_type -> stratus.v1.AddRequest
-	9,  // 13: stratus.v1.StreamService.ReadRange:input_type -> stratus.v1.ReadRangeRequest
-	3,  // 14: stratus.v1.StreamService.ReconcileCache:input_type -> stratus.v1.ReconcileCacheRequest
-	0,  // 15: stratus.v1.StreamService.GetStreamInfo:input_type -> stratus.v1.GetStreamInfoRequest
-	8,  // 16: stratus.v1.StreamService.ReadOffset:input_type -> stratus.v1.ReadOffsetRequest
-	14, // 17: stratus.v1.StreamService.Delete:output_type -> stratus.v1.DeleteResponse
-	11, // 18: stratus.v1.StreamService.Add:output_type -> stratus.v1.AddResponse
-	12, // 19: stratus.v1.StreamService.ReadRange:output_type -> stratus.v1.ReadResponse
-	4,  // 20: stratus.v1.StreamService.ReconcileCache:output_type -> stratus.v1.ReconcileCacheResponse
-	1,  // 21: stratus.v1.StreamService.GetStreamInfo:output_type -> stratus.v1.GetStreamInfoResponse
-	12, // 22: stratus.v1.StreamService.ReadOffset:output_type -> stratus.v1.ReadResponse
-	17, // [17:23] is the sub-list for method output_type
-	11, // [11:17] is the sub-list for method input_type
-	11, // [11:11] is the sub-list for extension type_name
-	11, // [11:11] is the sub-list for extension extendee
-	0,  // [0:11] is the sub-list for field type_name
+	19, // 9: stratus.v1.FindByTimeRequest.start:type_name -> google.protobuf.Timestamp
+	19, // 10: stratus.v1.FindByTimeRequest.end:type_name -> google.protobuf.Timestamp
+	15, // 11: stratus.v1.FindByTimeResponse.records:type_name -> stratus.v1.TimedRecord
+	19, // 12: stratus.v1.TimedRecord.written_at:type_name -> google.protobuf.Timestamp
+	6,  // 13: stratus.v1.DeleteResponse.deleted_records:type_name -> stratus.v1.Range
+	6,  // 14: stratus.v1.DeleteResponse.stream_records:type_name -> stratus.v1.Range
+	16, // 15: stratus.v1.StreamService.Delete:input_type -> stratus.v1.DeleteRequest
+	10, // 16: stratus.v1.StreamService.Add:input_type -> stratus.v1.AddRequest
+	9,  // 17: stratus.v1.StreamService.ReadRange:input_type -> stratus.v1.ReadRangeRequest
+	3,  // 18: stratus.v1.StreamService.ReconcileCache:input_type -> stratus.v1.ReconcileCacheRequest
+	0,  // 19: stratus.v1.StreamService.GetStreamInfo:input_type -> stratus.v1.GetStreamInfoRequest
+	8,  // 20: stratus.v1.StreamService.ReadOffset:input_type -> stratus.v1.ReadOffsetRequest
+	13, // 21: stratus.v1.StreamService.FindByTime:input_type -> stratus.v1.FindByTimeRequest
+	17, // 22: stratus.v1.StreamService.Delete:output_type -> stratus.v1.DeleteResponse
+	11, // 23: stratus.v1.StreamService.Add:output_type -> stratus.v1.AddResponse
+	12, // 24: stratus.v1.StreamService.ReadRange:output_type -> stratus.v1.ReadResponse
+	4,  // 25: stratus.v1.StreamService.ReconcileCache:output_type -> stratus.v1.ReconcileCacheResponse
+	1,  // 26: stratus.v1.StreamService.GetStreamInfo:output_type -> stratus.v1.GetStreamInfoResponse
+	12, // 27: stratus.v1.StreamService.ReadOffset:output_type -> stratus.v1.ReadResponse
+	14, // 28: stratus.v1.StreamService.FindByTime:output_type -> stratus.v1.FindByTimeResponse
+	22, // [22:29] is the sub-list for method output_type
+	15, // [15:22] is the sub-list for method input_type
+	15, // [15:15] is the sub-list for extension type_name
+	15, // [15:15] is the sub-list for extension extendee
+	0,  // [0:15] is the sub-list for field type_name
 }
 
 func init() { file_stratus_v1_stratus_proto_init() }
@@ -966,7 +1180,7 @@ func file_stratus_v1_stratus_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_stratus_v1_stratus_proto_rawDesc), len(file_stratus_v1_stratus_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   15,
+			NumMessages:   18,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

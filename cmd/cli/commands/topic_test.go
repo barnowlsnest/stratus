@@ -43,6 +43,8 @@ func (s *TopicSuite) topicOf(str grpc.ServerStream) string {
 		req = &pb.ReadOffsetRequest{}
 	case pb.StreamService_Delete_FullMethodName:
 		req = &pb.DeleteRequest{}
+	case pb.StreamService_FindByTime_FullMethodName:
+		req = &pb.FindByTimeRequest{}
 	case pb.StreamService_GetStreamInfo_FullMethodName:
 		req = &pb.GetStreamInfoRequest{}
 	default:
@@ -71,6 +73,7 @@ func (s *TopicSuite) TestTopicFlag() {
 		{name: "add", make: NewAdd, args: []string{"-k", "1", "-d", "a"}},
 		{name: "addfile", make: NewAddFile, args: []string{"-f", file}},
 		{name: "get", make: NewGet, args: []string{"-s", "1", "-e", "1"}},
+		{name: "find", make: NewFind, args: []string{"--start", "2026-01-02T09:00:00Z"}},
 		{name: "delete", make: NewDelete, args: []string{"-e", "1"}},
 		{name: "offset", make: NewOffset, args: []string{"-s", "1", "-m", "2"}},
 	}

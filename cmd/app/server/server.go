@@ -49,6 +49,8 @@ type (
 		Add(ctx context.Context, records []*storage.Record) (stream.AddResult, error)
 		Get(ctx context.Context, fromID, toID uint64, dst []*storage.Record) ([]*storage.Record, error)
 		GetBatch(ctx context.Context, fromID, toID uint64, dst []*storage.Record) ([]*storage.Record, error)
+		FindByTime(ctx context.Context, start, end time.Time) (stream.TimePage, error)
+		NextByTime(ctx context.Context, nextID, endID uint64) (stream.TimePage, error)
 		Del(ctx context.Context, upTo uint64) (stream.DelResult, error)
 		Info() stream.Info
 		FirstID() uint64

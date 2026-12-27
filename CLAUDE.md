@@ -193,6 +193,13 @@ once clamped to the stream is refused with `ErrTooLongRangeToRead`, both `INVALI
 any record is read. It is refused, not cut short, so one `ReadRange` never holds more than that many
 records, wherever they are read from.
 
+`FindByTime` returns the records written from `start` to `end` (both included), one page per call.
+`storage.FindTimeRange` turns the times into the first and last ID with the binary search `restoreKeys`
+also uses (`firstWrittenSince`); the page token (`timeToken` in `cmd/app/server/findbytime.go`) carries
+the next and last ID, the times and the topic, so later pages do not search. `storage.ReadTimed` reads
+from the WAL, since cached records hold no write time, and returns `ErrOutOfBounds` rather than leave out a
+record deleted after the first page began. A page is bounded by `max_range_records` and `max_read_bytes`.
+
 ## Conventions
 
 - Go functions returning three or more values use named return values.

@@ -35,6 +35,12 @@ type (
 		Bytes []byte
 	}
 
+	// TimedRecord is a record with the time it was written.
+	TimedRecord struct {
+		Record
+		WrittenAt time.Time
+	}
+
 	Storage struct {
 		maxReadBatchSize uint64
 		maxRangeRecords  uint64
@@ -476,22 +482,9 @@ func (s *Storage) restoreKeys(ctx context.Context) error {
 
 	cutoff := time.Now().Add(-ttl)
 
-	// Find the first ID in [from, last+1) written at or after cutoff; last+1
-	// means none was.
-	lo, hi := from, last+1
-	for lo < hi {
-		mid := lo + (hi-lo)/2
-
-		writtenAt, err := s.writtenAt(ctx, mid)
-		if err != nil {
-			return err
-		}
-
-		if writtenAt.Before(cutoff) {
-			lo = mid + 1
-		} else {
-			hi = mid
-		}
+	lo, err := s.firstWrittenSince(ctx, from, last, cutoff)
+	if err != nil {
+		return err
 	}
 
 	if lo > last {
@@ -500,7 +493,7 @@ func (s *Storage) restoreKeys(ctx context.Context) error {
 
 	// Collect every key first so the deduplicator loads them in one pass.
 	restored := make([]dedup.Restored, 0, last-lo+1)
-	err := s.scan(ctx, lo, last, func(lsn uint64, payload []byte) error {
+	err = s.scan(ctx, lo, last, func(lsn uint64, payload []byte) error {
 		r, writtenAt, err := s.decode(lsn, payload)
 		if err != nil {
 			return err

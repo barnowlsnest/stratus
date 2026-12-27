@@ -15,6 +15,9 @@ const (
 	flagMaxRecords  = "max-records"
 	flagInputFile   = "input-file"
 	flagTopic       = "topic"
+	flagStart       = "start"
+	flagEnd         = "end"
+	flagToken       = "token"
 )
 
 // addTopicFlag adds --topic to a command that calls the server.

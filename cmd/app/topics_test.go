@@ -214,6 +214,10 @@ func (s *TopicsSuite) TestRefusals() {
 
 			return tail.Err()
 		},
+		"FindByTime": func(opt stratusclient.CallOption) error {
+			_, err := client.FindByTime(ctx, time.Now(), time.Time{}, "", opt)
+			return err
+		},
 		"Delete": func(opt stratusclient.CallOption) error {
 			_, err := client.Delete(ctx, 1, opt)
 			return err
@@ -576,4 +580,48 @@ func (s *TopicsSuite) TestFailureKeepsFirst() {
 	f.set(io.EOF)
 	s.Equal(stream.ErrFeedStopped, f.Err())
 	s.Equal(stream.ErrFeedStopped, context.Cause(ctx))
+}
+
+// FindByTime answers from its own topic only, and a token still works after a
+// restart.
+func (s *TopicsSuite) TestFindByTimeTopics() {
+	ctx := context.Background()
+	dir := s.T().TempDir()
+	orders := stratusclient.WithTopic(ordersTopic)
+	start := time.Now().Add(-time.Minute)
+
+	keys := make([]uint64, 0, 200)
+	for key := range uint64(200) {
+		keys = append(keys, key+1)
+	}
+
+	var token string
+	s.Run("before restart", func() {
+		_, _, conn := s.serve(dir, 4)
+		client := stratusclient.New(conn)
+		_, err := client.Add(ctx, inputs(1000))
+		s.Require().NoError(err)
+		_, err = client.Add(ctx, inputs(keys...), orders)
+		s.Require().NoError(err)
+
+		page, err := client.FindByTime(ctx, start, time.Time{}, "")
+		s.Require().NoError(err)
+		s.Require().Len(page.Records, 1)
+		s.Equal([]byte("1000"), page.Records[0].RawData)
+		s.Empty(page.NextToken)
+
+		page, err = client.FindByTime(ctx, start, time.Time{}, "", orders)
+		s.Require().NoError(err)
+		s.Len(page.Records, storage.DefaultMaxRangeRecords)
+		token = page.NextToken
+	})
+
+	s.Run("after restart", func() {
+		_, _, conn := s.serve(dir, 4)
+		page, err := stratusclient.New(conn).FindByTime(ctx, start, time.Time{}, token, orders)
+		s.Require().NoError(err)
+		s.Require().Len(page.Records, 200-storage.DefaultMaxRangeRecords)
+		s.Equal(uint64(storage.DefaultMaxRangeRecords+1), page.Records[0].ID)
+		s.Empty(page.NextToken)
+	})
 }

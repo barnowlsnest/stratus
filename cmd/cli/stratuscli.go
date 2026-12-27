@@ -120,6 +120,13 @@ func runOnlyCommands(ctx context.Context, globalFlags *pflag.FlagSet, client *st
 
 	rootCmd.AddCommand(getCmd)
 
+	findCmd, err := commands.NewFind(client)
+	if err != nil {
+		return fmt.Errorf("failed to create find command: %w", err)
+	}
+
+	rootCmd.AddCommand(findCmd)
+
 	offsetCmd, err := commands.NewOffset(client)
 	if err != nil {
 		return fmt.Errorf("failed to create offset command: %w", err)

@@ -74,6 +74,7 @@ connection is plaintext. `SIGINT` and `SIGTERM` cancel the in-flight call and sh
 |-------------|----------------------|---------------------------------------------------|
 | `info`      | `i`                  | print the stream range and record counts          |
 | `get`       | `g`, `read`, `range` | read an inclusive range of records                |
+| `find`      | —                    | read the records written in a time range, by page |
 | `offset`    | —                    | tail the stream from an id                        |
 | `add`       | `a`, `append`        | append one record                                 |
 | `addfile`   | `af`                 | append a batch read from a JSON, YAML or CSV file |
@@ -113,6 +114,24 @@ Reads the inclusive range `[--start-id, --end-id]`; both are required.
 ```sh
 stratuscli get -s 1 -e 5
 {"level":"INFO","message":"record","id":1,"data":"hello"}
+```
+
+### find
+
+Reads one page of the records written from `--start` to `--end`, both included. If there are more, the
+last line holds a `next_token`: run the command again with the same `--start`, `--end` and `--topic`,
+and `--token`, for the next page.
+
+| Flag      | Default | Meaning                                                             |
+|-----------|---------|---------------------------------------------------------------------|
+| `--start` | —       | earliest write time, RFC 3339 (required)                            |
+| `--end`   | —       | latest write time, RFC 3339; without it, every record since `--start` |
+| `--token` | —       | `next_token` of the previous page                                   |
+
+```sh
+stratuscli find --start 2026-01-02T09:00:00Z --end 2026-01-02T10:00:00Z
+{"level":"INFO","message":"record","id":1,"written_at":"2026-01-02T09:00:00.000000005Z","data":"hello"}
+{"level":"INFO","message":"more records","next_token":"eyJuZXh0X2lkIjoy..."}
 ```
 
 ### offset

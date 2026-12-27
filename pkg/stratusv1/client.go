@@ -183,6 +183,32 @@ func (c *Client) ReadRange(
 	return fromProtoOutputRecords(resp.GetRecords()), nil
 }
 
+// FindByTime returns one page of the records written from start to end, both
+// included, in ID order; a zero end means every record since start. The first
+// call passes an empty token. While TimePage.NextToken is not empty, pass it
+// with the same start, end and topic to get the next page. The first call fixes
+// the last record, so records added between pages are not returned.
+//
+// It fails with codes.InvalidArgument for a zero start, an end before start, or
+// a token of another request, and with codes.OutOfRange when records the next
+// page starts from were deleted since the last one.
+func (c *Client) FindByTime(ctx context.Context, start, end time.Time, token string, opts ...CallOption) (TimePage, error) {
+	resp, err := c.svc.FindByTime(ctx, &pb.FindByTimeRequest{
+		Start: toProtoTime(start),
+		End:   toProtoTime(end),
+		Token: token,
+		Topic: topicOf(opts),
+	})
+	if err != nil {
+		return TimePage{}, err
+	}
+
+	return TimePage{
+		Records:   fromProtoTimedRecords(resp.GetRecords()),
+		NextToken: resp.GetNextToken(),
+	}, nil
+}
+
 // Tail is an open ReadOffset read. Records delivers its records; once that
 // channel is closed, Err reports why the read ended.
 type Tail struct {
