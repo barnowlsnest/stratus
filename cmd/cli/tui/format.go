@@ -62,9 +62,10 @@ func recordLine(s *styles, record stratusv1.OutputRecord, at time.Time) string {
 		s.recordData.Render(sanitize(record.RawData))
 }
 
-// foundLine renders one record found by its write time, shown in UTC.
+// foundLine renders one record found by its write time, shown in the
+// computer's time zone, like the times typed in the form.
 func foundLine(s *styles, record stratusv1.TimedRecord) string {
-	return s.recordTime.Render(record.WrittenAt.UTC().Format("2006-01-02T15:04:05.000Z")) + " " +
+	return s.recordTime.Render(record.WrittenAt.Local().Format("2006-01-02 15:04:05.000")) + " " +
 		s.recordID.Render(fmt.Sprintf("#%08d", record.ID)) + " " +
 		s.recordMark.Render("▸ ") +
 		s.recordData.Render(sanitize(record.RawData))

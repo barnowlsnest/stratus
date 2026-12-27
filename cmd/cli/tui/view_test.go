@@ -228,7 +228,7 @@ func (s *ViewSuite) TestFindReplacesStream() {
 	m.Update(tailMsg{event: tailEvent{record: stratusv1.OutputRecord{ID: 5000, RawData: []byte("live")}}})
 
 	actual := m.View().Content
-	for _, expected := range []string{"FIND ▏ 2 records ▏ end", "2026-01-02T09:00:00.005Z", "#00000007", "#00000008"} {
+	for _, expected := range []string{"FIND ▏ 2 records ▏ end", "#00000007", "#00000008"} {
 		s.Contains(actual, expected)
 	}
 	s.NotContains(actual, "#00005000")
@@ -245,6 +245,18 @@ func (s *ViewSuite) TestFindReplacesStream() {
 	quit := press(m, keyEscape)
 	s.Require().NotNil(quit)
 	s.IsType(tea.QuitMsg{}, quit())
+}
+
+// Write times are shown in the computer's time zone, also when that is another
+// day than in UTC.
+func (s *ViewSuite) TestFoundLineLocalTime() {
+	local := time.Local
+	time.Local = time.FixedZone("zone", 2*60*60)
+	defer func() { time.Local = local }()
+
+	m := s.newModel(120, 32)
+	actual := foundLine(&m.styles, stratusv1.TimedRecord{ID: 1, WrittenAt: time.Date(2026, 1, 2, 23, 0, 0, 5e6, time.UTC)})
+	s.Contains(actual, "2026-01-03 01:00:00.005")
 }
 
 // n loads a page only when there is one and none is on its way. A page goes

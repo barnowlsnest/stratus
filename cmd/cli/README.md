@@ -276,7 +276,8 @@ held, cache and WAL counts, the cache-vs-disk split, throughput and the last syn
 shows link state; a lost connection is reported in the viewer and the indicator turns red.
 
 **Find** — `/` asks for a start time and an end time, in the formats of [`find`](#find); an empty end reads every record
-since the start. The records found take the viewer's place, with their write time in UTC, while the
+since the start. The records found take the viewer's place, with their write time in your
+computer's time zone, while the
 live stream keeps filling behind them. `n` loads the next page below; the panel keeps the newest 5,000
 rows. `esc` returns to the live stream. If a page fails with `OUT_OF_RANGE` because its records were
 deleted, search again.
