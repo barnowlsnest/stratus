@@ -391,6 +391,11 @@ restart: the batch that hit it, and any batch already waiting behind it, is not 
 `Add` fails with `INTERNAL`; an `Add` that arrives once the live feed has stopped gets
 `UNAVAILABLE`. The restart rebuilds the dedup keys from the WAL, so those batches can be sent again.
 
+### Failed gRPC port
+
+If the gRPC port stops accepting connections, the server shuts down in the same way: tails end with
+`UNAVAILABLE`, the WAL is closed, and it exits with code 1 for a supervisor to restart it.
+
 ### Broken WAL
 
 When the WAL cannot roll back a failed append (for example, a new segment file it can neither keep
@@ -487,6 +492,7 @@ Settings come from flags or environment variables of the same name (uppercased).
 | `auth_token`              | —           | bearer token every RPC must carry; env `AUTH_TOKEN` only, no flag; optional                                                  |
 | `tls_cert_file`           | —           | PEM certificate; enables TLS together with `tls_key_file`                                                                    |
 | `tls_key_file`            | —           | PEM private key; enables TLS together with `tls_cert_file`                                                                   |
+| `health_addr`             | —           | HTTP listen address of `/livez` and `/readyz`, e.g. `:8081`; empty disables them; no auth or TLS; see [Health checks](#health-checks) |
 | `pprof_addr`              | —           | pprof HTTP listen address, e.g. `127.0.0.1:6060`; empty disables it; no auth or TLS; see [Profiling](#profiling)             |
 | `pprof_block_rate`        | `0`         | `runtime.SetBlockProfileRate` value; `0` disables block profiling                                                            |
 | `pprof_mutex_fraction`    | `0`         | `runtime.SetMutexProfileFraction` value; `0` disables mutex profiling                                                        |
@@ -516,6 +522,52 @@ TLS_CERT_FILE=server.crt TLS_KEY_FILE=server.key WAL_DIR=/var/lib/stratus stratu
 
 Clients connect with `stratusv1.WithTLS(caFile)` in Go, or `--tls`/`--tls_ca_file` on `stratuscli`.
 Leave both unset and it serves plaintext, also with a warning; setting only one is a config error.
+
+### Health checks
+
+Set `health_addr` to serve two HTTP endpoints for Kubernetes probes on a port of their own:
+
+| Endpoint  | `200`                                              | `503`                                               |
+|-----------|----------------------------------------------------|-----------------------------------------------------|
+| `/livez`  | whenever the process can answer                    | never                                               |
+| `/readyz` | once every topic has loaded and the server is serving | while topics load, and from the start of a shutdown |
+
+They skip `AUTH_TOKEN` and TLS, so keep the port inside the cluster: leave it out of any Service or
+Ingress that is reachable from outside. The port opens before any WAL does, so a long load does not
+fail the liveness probe, and closes last. If it cannot be opened, startup fails; if it stops working
+later, the server shuts down and exits non-zero. A failed WAL or live feed needs no probe: the server
+exits by itself. A disk that hangs without an error is not detected.
+
+Probe `/readyz` rather than the gRPC port, which accepts TCP connections before the server is ready.
+
+A pod spec with both probes. The WAL must be on a persistent volume: without one its records are lost
+with the pod.
+
+```yaml
+spec:
+  terminationGracePeriodSeconds: 60 # longer than preStop + shutdown_timeout + 10s
+  securityContext:
+    fsGroup: 65532 # the image's nonroot group, so the server can write to the volume
+  volumes:
+    - name: wal
+      persistentVolumeClaim: { claimName: stratus-wal }
+  containers:
+    - name: stratus
+      image: ghcr.io/barnowlsnest/stratus:<release>
+      env:
+        - { name: HOST, value: 0.0.0.0 }
+        - { name: WAL_DIR, value: /usr/wal }
+        - { name: HEALTH_ADDR, value: ":8081" }
+      volumeMounts:
+        - { name: wal, mountPath: /usr/wal }
+      livenessProbe:
+        httpGet: { path: /livez, port: 8081 }
+      readinessProbe:
+        httpGet: { path: /readyz, port: 8081 }
+      lifecycle:
+        preStop:
+          sleep: { seconds: 5 } # lets load balancers drop the pod before tails end
+```
 
 ### Profiling
 
