@@ -1,0 +1,72 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1080 480" width="1080" height="480" role="img" aria-labelledby="t d">
+  <title id="t">States of a record in a consumer group</title>
+  <desc id="d">The states of one record in one group. Waiting becomes held when it is delivered to a consumer. Held becomes acked with AckGroup; it becomes waiting again when the stream of the consumer ends, its ack_timeout passes, it sends NackGroup, or the server restarts; NackGroup with a delay makes it delayed until the delay is over or the server restarts. A late AckGroup of a waiting or delayed record still counts. Delete removes a record that is waiting, held or delayed. SetGroupPosition can make acked records waiting again.</desc>
+  <style>
+    .bg    { fill: #ffffff; stroke: #d0d7de; }
+    .box   { fill: #f6f8fa; stroke: #d0d7de; stroke-width: 1.5; }
+    .cell  { fill: #eaeef2; stroke: #afb8c1; stroke-width: 1.5; }
+    .slot  { fill: none; stroke: #afb8c1; stroke-dasharray: 3 3; }
+    .title { font: 700 15px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; fill: #1f2328; }
+    .head  { font: 700 22px system-ui, -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; fill: #1f2328; }
+    .cap   { font: 600 18px system-ui, -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; fill: #1f2328; }
+    .sub   { font: 14px system-ui, -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; fill: #59636e; }
+    .num   { font: 700 16px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; fill: #1f2328; }
+    .on    { font: 700 16px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; fill: #ffffff; }
+    .link  { fill: none; stroke: #59636e; stroke-width: 1.5; }
+    .tip   { fill: #59636e; }
+    .a     { fill: #b45309; stroke: #b45309; }
+    .b     { fill: #2563eb; stroke: #2563eb; }
+    .c     { fill: #7c3aed; stroke: #7c3aed; }
+    .done  { fill: #047857; stroke: #047857; }
+    .edge  { fill: none; stroke-width: 2; }
+    .lost  { fill: none; stroke: #cf222e; stroke-width: 2; stroke-dasharray: 6 4; }
+    .bad   { font: 600 14px system-ui, -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; fill: #cf222e; }
+    @media (prefers-color-scheme: dark) {
+      .bg    { fill: #0d1117; stroke: #30363d; }
+      .box   { fill: #161b22; stroke: #30363d; }
+      .cell  { fill: #21262d; stroke: #6e7681; }
+      .slot  { stroke: #6e7681; }
+      .title, .head, .cap, .num { fill: #e6edf3; }
+      .sub, .tip { fill: #9198a1; }
+      .link  { stroke: #9198a1; }
+      .lost  { stroke: #f85149; }
+      .bad   { fill: #f85149; }
+      .edge.a { stroke: #f59e0b; }
+      .edge.b { stroke: #60a5fa; }
+      .edge.c { stroke: #a78bfa; }
+      .edge.done { stroke: #10b981; }
+    }
+  </style>
+  <defs>
+    <marker id="tip" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto">
+      <path d="M0,0 L10,5 L0,10 z" class="tip"/>
+    </marker>
+  </defs>
+
+  <rect class="bg" x="0.5" y="0.5" width="1079" height="479" rx="12"/>
+  <text class="head" x="30" y="44">One record, as one group sees it</text>
+  <text class="sub" x="30" y="68">every group on the topic has its own view of the same record</text>
+  <rect class="box" x="40" y="190" width="200" height="66" rx="8"/><text class="title" x="140.0" y="218" text-anchor="middle">waiting</text><text class="sub" x="140.0" y="239" text-anchor="middle">for a consumer with room</text>
+  <rect class="box" x="440" y="190" width="200" height="66" rx="8"/><rect class="edge b" x="440" y="190" width="200" height="66" rx="8"/><text class="title" x="540.0" y="218" text-anchor="middle">held</text><text class="sub" x="540.0" y="239" text-anchor="middle">by one consumer</text>
+  <rect class="box" x="840" y="190" width="200" height="66" rx="8"/><rect class="edge done" x="840" y="190" width="200" height="66" rx="8"/><text class="title" x="940.0" y="218" text-anchor="middle">acked</text><text class="sub" x="940.0" y="239" text-anchor="middle">stored in the group’s file</text>
+  <rect class="box" x="440" y="350" width="200" height="66" rx="8"/><rect class="edge a" x="440" y="350" width="200" height="66" rx="8"/><text class="title" x="540.0" y="378" text-anchor="middle">delayed</text><text class="sub" x="540.0" y="399" text-anchor="middle">not stored on disk</text>
+  <rect class="box" x="40" y="350" width="200" height="66" rx="8"/><text class="title" x="140.0" y="378" text-anchor="middle">removed</text><text class="sub" x="140.0" y="399" text-anchor="middle">from the topic</text>
+  <path class="link" d="M240,208 H438" marker-end="url(#tip)"/>
+  <text class="sub" x="339" y="199" text-anchor="middle">delivered</text>
+  <path class="link" d="M440,240 H242" marker-end="url(#tip)"/>
+  <text class="sub" x="339" y="261" text-anchor="middle">stream ends, ack_timeout,</text>
+  <text class="sub" x="339" y="279" text-anchor="middle">NackGroup, server restart</text>
+  <path class="link" d="M640,223 H838" marker-end="url(#tip)"/>
+  <text class="sub" x="739" y="214" text-anchor="middle">AckGroup</text>
+  <path class="link" d="M540,256 V348" marker-end="url(#tip)"/>
+  <text class="sub" x="552" y="307">NackGroup with a delay</text>
+  <path class="link" d="M440,370 H340 V326 H200 V258" marker-end="url(#tip)"/>
+  <text class="sub" x="336" y="392" text-anchor="middle">delay over, restart</text>
+  <path class="link" d="M90,256 V348" marker-end="url(#tip)"/>
+  <text class="sub" x="102" y="307">Delete</text>
+  <path class="link" d="M140,190 V122 H940 V188" marker-end="url(#tip)"/>
+  <text class="sub" x="540" y="112" text-anchor="middle">late AckGroup: the consumer lost the record, but its ack still counts</text>
+  <path class="link" d="M640,383 H940 V258" marker-end="url(#tip)"/>
+  <text class="sub" x="790" y="374" text-anchor="middle">late AckGroup</text>
+  <text class="sub" x="30" y="456">Delete also removes records that are held or delayed. SetGroupPosition can move a group without consumers back, and acked records are then waiting again.</text>
+</svg>

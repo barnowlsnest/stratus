@@ -407,6 +407,13 @@ each record to one of them and keeps on disk what they have acknowledged, so the
 it was after a consumer or the server restarts. Groups are optional: every other RPC works as before,
 and a topic can be read both ways at once.
 
+For example, a shop adds its orders to the topic `orders`. The shipping service runs two consumers in
+the group `shipping`, which share the orders. The billing service reads the same topic with its own
+group, `billing`, so it gets every order too. When one shipping consumer crashes, the other gets the
+orders it had not acknowledged:
+
+<img src="assets/groups.svg" alt="Animation of the topic orders read by two groups, shipping with consumers A and B and billing with consumer C, each with max_unacked 3: orders 1 to 6 are added; A gets 1 to 3, B gets 4 to 6 and C gets 1 to 3; B acks 4 to 6, but the position of shipping stays at 0 because 1 to 3 are not acked; A crashes and 1 to 3 go back to the group; B gets them, possibly for a second processing, and acks them, and the position jumps to 6; C meanwhile gets and acks all six with a position of its own; a record added to the topic logs reaches no consumer of orders" width="720">
+
 | You want to                                                  | Use                                   |
 |--------------------------------------------------------------|---------------------------------------|
 | show every record to every reader, or keep the position yourself | `ReadOffset`                      |
@@ -437,6 +444,8 @@ give each a share.
   holds goes back;
 - the consumer sends `NackGroup`, with an optional `delay` of up to 24h. The delay is not stored: after a
   restart the record is delivered at once.
+
+<img src="assets/group-record.svg" alt="States of one record in one group: waiting becomes held when it is delivered to a consumer; held becomes acked with AckGroup, waiting again when the consumer's stream ends, its ack_timeout passes, it sends NackGroup or the server restarts, and delayed with a NackGroup that has a delay; delayed becomes waiting when the delay is over or the server restarts; a late AckGroup of a waiting or delayed record still counts; Delete removes a waiting, held or delayed record; SetGroupPosition can make acked records waiting again" width="720">
 
 **Duplicates.** Delivery is at least once. A consumer may process a record and fail before its
 acknowledgement is stored, and the record then comes again, so processing one twice must do no harm.
