@@ -112,7 +112,7 @@ func (f *fixture) reopen() *fixture {
 func (f *fixture) join(maxUnacked uint64) *Member {
 	f.s.T().Helper()
 
-	m, err := f.Join(workers, 0, maxUnacked, hold)
+	m, err := f.Join(context.Background(), workers, 0, maxUnacked, hold)
 	f.s.Require().NoError(err)
 
 	return m
@@ -134,12 +134,12 @@ func (f *fixture) takesNothing(m *Member) {
 
 func (f *fixture) ack(ids ...uint64) {
 	f.s.T().Helper()
-	f.s.Require().NoError(f.Ack(workers, ids))
+	f.s.Require().NoError(f.Ack(context.Background(), workers, ids))
 }
 
 func (f *fixture) nack(delay time.Duration, ids ...uint64) {
 	f.s.T().Helper()
-	f.s.Require().NoError(f.Nack(workers, ids, delay))
+	f.s.Require().NoError(f.Nack(context.Background(), workers, ids, delay))
 }
 
 func (f *fixture) info() Info {
@@ -230,7 +230,7 @@ func (s *GroupsSuite) TestJoinRefused() {
 		s.Run(tc.name, func() {
 			f := s.open(s.T().TempDir(), 10, WithMaxGroups(tc.maxGroups))
 			f.topic.set(3, 10)
-			_, err := f.Join(tc.group, tc.startID, tc.maxUnacked, tc.ackTimeout)
+			_, err := f.Join(context.Background(), tc.group, tc.startID, tc.maxUnacked, tc.ackTimeout)
 			s.Require().ErrorIs(err, tc.expected)
 			s.Empty(f.List())
 			s.NoDirExists(filepath.Join(f.dir, groupsDir))
@@ -256,7 +256,7 @@ func (s *GroupsSuite) TestStartID() {
 		s.Run(tc.name, func() {
 			f := s.open(s.T().TempDir(), tc.last)
 			f.topic.set(tc.first, tc.last)
-			m, err := f.Join(workers, tc.startID, 1, hold)
+			m, err := f.Join(context.Background(), workers, tc.startID, 1, hold)
 			s.Require().NoError(err)
 			f.topic.set(max(tc.first, 1), 9)
 			f.takes(m, tc.expectedFrom, tc.expectedFrom)
@@ -270,7 +270,7 @@ func (s *GroupsSuite) TestStartIDIgnoredForExistingGroup() {
 	f := s.open(s.T().TempDir(), 5)
 	f.join(1).Leave()
 
-	m, err := f.Join(workers, 99, 1, hold)
+	m, err := f.Join(context.Background(), workers, 99, 1, hold)
 	s.Require().NoError(err)
 	f.takes(m, 1, 1)
 }
@@ -280,7 +280,7 @@ func (s *GroupsSuite) TestMaxGroups() {
 	f.join(1)
 	f.join(1)
 
-	_, err := f.Join("other", 0, 1, hold)
+	_, err := f.Join(context.Background(), "other", 0, 1, hold)
 	s.ErrorIs(err, ErrLimit)
 }
 
@@ -339,7 +339,7 @@ func (s *GroupsSuite) TestLastBehindFirst() {
 	f.topic.set(8, 0)
 	s.Equal(Info{Name: workers, Position: 7, Removed: 5}, f.info())
 
-	m, err := f.Join("other", 0, 9, hold)
+	m, err := f.Join(context.Background(), "other", 0, 9, hold)
 	s.Require().NoError(err)
 	f.takesNothing(m)
 	f.topic.set(8, 10)
@@ -403,8 +403,8 @@ func (s *GroupsSuite) TestAckRefused() {
 			f := s.open(s.T().TempDir(), 5)
 			f.takes(f.join(1), 1, 1)
 
-			s.Require().ErrorIs(f.Ack(tc.group, tc.ids), tc.expected)
-			s.Require().ErrorIs(f.Nack(tc.group, tc.ids, 0), tc.expected)
+			s.Require().ErrorIs(f.Ack(context.Background(), tc.group, tc.ids), tc.expected)
+			s.Require().ErrorIs(f.Nack(context.Background(), tc.group, tc.ids, 0), tc.expected)
 			s.Equal(uint64(0), f.position())
 			s.Equal(uint64(1), f.info().Held)
 		})
@@ -454,10 +454,10 @@ func (s *GroupsSuite) TestAckOfFreeRecordsLimited() {
 	m := f.join(1)
 	f.takes(m, 1, 1)
 
-	s.Require().ErrorIs(f.Ack(workers, []uint64{3, 5, 7}), ErrTooManyUnacked)
+	s.Require().ErrorIs(f.Ack(context.Background(), workers, []uint64{3, 5, 7}), ErrTooManyUnacked)
 	s.Equal(uint64(50), f.info().Lag)
 	f.ack(3, 5)
-	s.Require().ErrorIs(f.Ack(workers, []uint64{7}), ErrTooManyUnacked)
+	s.Require().ErrorIs(f.Ack(context.Background(), workers, []uint64{7}), ErrTooManyUnacked)
 
 	// These join the position, so none has to be kept.
 	f.ack(1, 2, 3, 4, 5, 6, 7, 8, 9)
@@ -490,7 +490,7 @@ func (s *GroupsSuite) TestAckOfHeldPastLimit() {
 	re.takes(re.join(9), 1, 1)
 	re.ack(1)
 	s.Equal(uint64(1), re.position())
-	s.Require().ErrorIs(re.Ack(workers, []uint64{9}), ErrTooManyUnacked)
+	s.Require().ErrorIs(re.Ack(context.Background(), workers, []uint64{9}), ErrTooManyUnacked)
 }
 
 func (s *GroupsSuite) TestNack() {
@@ -526,8 +526,8 @@ func (s *GroupsSuite) TestNackDelayRange() {
 	f := s.open(s.T().TempDir(), 5)
 	f.takes(f.join(1), 1, 1)
 
-	s.Require().ErrorIs(f.Nack(workers, []uint64{1}, -1), ErrBadDelay)
-	s.Require().ErrorIs(f.Nack(workers, []uint64{1}, MaxDelay+1), ErrBadDelay)
+	s.Require().ErrorIs(f.Nack(context.Background(), workers, []uint64{1}, -1), ErrBadDelay)
+	s.Require().ErrorIs(f.Nack(context.Background(), workers, []uint64{1}, MaxDelay+1), ErrBadDelay)
 	s.Equal(uint64(1), f.info().Held)
 	f.nack(MaxDelay, 1)
 }
@@ -854,7 +854,7 @@ func (s *GroupsSuite) TestMoveEndsDelays() {
 		f.takes(m, 1, 1)
 		f.nack(hold/2, 1)
 		m.Leave()
-		s.Require().NoError(f.SetPosition(workers, 1))
+		s.Require().NoError(f.SetPosition(context.Background(), workers, 1))
 
 		a, b := f.join(1), f.join(1)
 		f.takes(a, 1, 1)

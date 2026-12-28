@@ -403,3 +403,59 @@ func (s *ServerSuite) TestGroupErrorCodes() {
 	s.Equal(codes.ResourceExhausted, status.Code(toStatus(groups.ErrTooManyUnacked)))
 	s.Equal(codes.Internal, status.Code(toStatus(errors.New("open groups/x: no space left"))))
 }
+
+// Every handler that changes a group passes its context on: a call whose client
+// gave up changes nothing and says so.
+func (s *ServerSuite) TestGroupCallerGone() {
+	gone, cancel := context.WithCancel(context.Background())
+	cancel()
+	ids := []uint64{1}
+	tests := []struct {
+		name string
+		// member keeps a member that holds record 1 in the group during the call.
+		member bool
+		call   func(srv *Server) error
+	}{
+		{name: "ack", member: true, call: func(srv *Server) error {
+			_, err := srv.AckGroup(gone, &stratusv1api.AckGroupRequest{Group: workers, Ids: ids})
+			return err
+		}},
+		{name: "nack", member: true, call: func(srv *Server) error {
+			_, err := srv.NackGroup(gone, &stratusv1api.NackGroupRequest{Group: workers, Ids: ids, Delay: durationpb.New(hold)})
+			return err
+		}},
+		{name: "move", call: func(srv *Server) error {
+			_, err := srv.SetGroupPosition(gone, &stratusv1api.SetGroupPositionRequest{Group: workers, NextId: 3})
+			return err
+		}},
+		{name: "delete", call: func(srv *Server) error {
+			_, err := srv.DeleteGroup(gone, &stratusv1api.DeleteGroupRequest{Group: workers})
+			return err
+		}},
+		{name: "read", call: func(srv *Server) error {
+			return srv.ReadGroup(
+				&stratusv1api.ReadGroupRequest{Group: "other", MaxUnacked: 1, AckTimeout: durationpb.New(hold)}, &idSender{ctx: gone})
+		}},
+	}
+
+	for _, tc := range tests {
+		s.Run(tc.name, func() {
+			str := &removingStream{first: 1, inWAL: 1, last: 5, perMessage: 10, maxBatch: 10}
+			str.wake = make(chan struct{}, 1)
+			all, err := groups.New(
+				groups.WithDir(s.T().TempDir()), groups.WithMaxGroups(2), groups.WithMaxUnacked(100), groups.WithRange(str.readable))
+			s.Require().NoError(err)
+			member, err := all.Join(context.Background(), workers, 0, 1, hold)
+			s.Require().NoError(err)
+			_, _, err = member.Next(context.Background(), 1, nil, nil)
+			s.Require().NoError(err)
+			if !tc.member {
+				member.Leave()
+			}
+			before := all.List()
+
+			s.Equal(codes.Canceled, status.Code(tc.call(New(groupTopics{oneTopic{str}, all}))))
+			s.Equal(before, all.List())
+		})
+	}
+}

@@ -7,9 +7,14 @@
 // Locks are taken in this order: Groups.mu, group.fileMu, group.mu. No goroutine
 // runs in the background: members notice passed deadlines while they look or
 // wait for records, and so does every operation whose result depends on them.
+//
+// Every call that changes a group takes a context and checks it once it holds the
+// locks, right before the change: one whose caller gave up meanwhile changes
+// nothing. A change that has begun is finished, so the group and its file agree.
 package groups
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -185,7 +190,7 @@ func (s *Groups) Load(last uint64) error {
 // group starts at startID, 0 being the first record; for an existing one startID
 // is ignored. The member holds at most maxUnacked records, each for at most
 // ackTimeout. Call Leave when done.
-func (s *Groups) Join(name string, startID, maxUnacked uint64, ackTimeout time.Duration) (*Member, error) {
+func (s *Groups) Join(ctx context.Context, name string, startID, maxUnacked uint64, ackTimeout time.Duration) (*Member, error) {
 	if err := checkName(name); err != nil {
 		return nil, err
 	}
@@ -194,7 +199,11 @@ func (s *Groups) Join(name string, startID, maxUnacked uint64, ackTimeout time.D
 	}
 
 	m := &Member{maxUnacked: maxUnacked, ackTimeout: ackTimeout, wake: make(chan struct{}, 1), held: make(map[uint64]*pendingRecord)}
-	if s.joinExisting(name, m) {
+	joined, err := s.joinExisting(ctx, name, m)
+	if err != nil {
+		return nil, err
+	}
+	if joined {
 		return m, nil
 	}
 
@@ -205,10 +214,13 @@ func (s *Groups) Join(name string, startID, maxUnacked uint64, ackTimeout time.D
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+
 	// Another join may have created it since.
 	g, ok := s.groups[name]
 	if !ok {
-		var err error
 		if g, err = s.create(name, startID); err != nil {
 			return nil, err
 		}
@@ -220,16 +232,20 @@ func (s *Groups) Join(name string, startID, maxUnacked uint64, ackTimeout time.D
 
 // joinExisting adds m to a group that exists. It holds mu throughout, so the
 // group cannot be moved or deleted in between.
-func (s *Groups) joinExisting(name string, m *Member) bool {
+func (s *Groups) joinExisting(ctx context.Context, name string, m *Member) (joined bool, err error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
+
+	if err := ctx.Err(); err != nil {
+		return false, err
+	}
 
 	g, ok := s.groups[name]
 	if ok {
 		g.join(m)
 	}
 
-	return ok
+	return ok, nil
 }
 
 func (g *group) join(m *Member) {
@@ -299,19 +315,19 @@ func (s *Groups) writeState(path string, state *fileState) error {
 // Ack marks records as processed and returns once that is stored. It takes all
 // of ids or none. Acking a record again, or one another member now holds, is
 // fine.
-func (s *Groups) Ack(name string, ids []uint64) error {
+func (s *Groups) Ack(ctx context.Context, name string, ids []uint64) error {
 	g, ids, err := s.lookup(name, ids)
 	if err != nil {
 		return err
 	}
 
-	return g.ack(ids)
+	return g.ack(ctx, ids)
 }
 
 // Nack gives records back to the group, to be delivered again after delay.
 // Nothing is stored, so a restart ends the delay. Records no member holds are
 // left alone.
-func (s *Groups) Nack(name string, ids []uint64, delay time.Duration) error {
+func (s *Groups) Nack(ctx context.Context, name string, ids []uint64, delay time.Duration) error {
 	if delay < 0 || delay > MaxDelay {
 		return ErrBadDelay
 	}
@@ -321,7 +337,7 @@ func (s *Groups) Nack(name string, ids []uint64, delay time.Duration) error {
 		return err
 	}
 
-	return g.nack(ids, delay)
+	return g.nack(ctx, ids, delay)
 }
 
 // lookup returns a group, and a copy of ids that is sorted and has no repeats.
@@ -361,14 +377,14 @@ func (s *Groups) List() []Info {
 
 // SetPosition makes nextID the next record a group without members gets. What
 // was acked beyond it is delivered again, and delays end.
-func (s *Groups) SetPosition(name string, nextID uint64) error {
-	return s.change(name, func(g *group) error { return g.setPosition(nextID) })
+func (s *Groups) SetPosition(ctx context.Context, name string, nextID uint64) error {
+	return s.change(name, func(g *group) error { return g.setPosition(ctx, nextID) })
 }
 
 // Delete removes a group without members and its file.
-func (s *Groups) Delete(name string) error {
+func (s *Groups) Delete(ctx context.Context, name string) error {
 	return s.change(name, func(g *group) error {
-		if err := g.remove(); err != nil {
+		if err := g.remove(ctx); err != nil {
 			return err
 		}
 		delete(s.groups, name)

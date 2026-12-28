@@ -1,6 +1,7 @@
 package groups
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"hash/crc32"
@@ -69,7 +70,7 @@ func run(op func() error) <-chan error {
 }
 
 func (f *fixture) runAck(ids ...uint64) <-chan error {
-	return run(func() error { return f.Ack(workers, ids) })
+	return run(func() error { return f.Ack(context.Background(), workers, ids) })
 }
 
 // Acks out of order survive a restart; what was held or delayed is free again.
@@ -92,7 +93,7 @@ func (s *GroupsSuite) TestNamesOnDisk() {
 	f := s.open(s.T().TempDir(), 5)
 	names := []string{"\x00/..", "a b", strings.Repeat("n", MaxNameLen)}
 	for i, name := range names {
-		m, err := f.Join(name, uint64(i+1), 1, hold)
+		m, err := f.Join(context.Background(), name, uint64(i+1), 1, hold)
 		s.Require().NoError(err)
 		m.Leave()
 	}
@@ -181,7 +182,7 @@ func (s *GroupsSuite) TestNoTempFilesLeft() {
 	path := f.path(workers)
 	s.Require().NoError(os.Remove(path))
 	s.Require().NoError(os.Mkdir(path, dirMode))
-	s.Require().Error(f.Ack(workers, []uint64{2}))
+	s.Require().Error(f.Ack(context.Background(), workers, []uint64{2}))
 
 	entries, err := os.ReadDir(dir)
 	s.Require().NoError(err)
@@ -194,10 +195,10 @@ func (s *GroupsSuite) TestJoinTogether() {
 	f := s.open(s.T().TempDir(), 5)
 	f.beforeCreate = func() {
 		f.beforeCreate = nil
-		_, err := f.Join(workers, 2, 1, hold)
+		_, err := f.Join(context.Background(), workers, 2, 1, hold)
 		s.Require().NoError(err)
 	}
-	_, err := f.Join(workers, 4, 1, hold)
+	_, err := f.Join(context.Background(), workers, 4, 1, hold)
 	s.Require().NoError(err)
 
 	expected := Info{Name: workers, Position: 1, Lag: 4, Members: 2}
@@ -212,7 +213,7 @@ func (s *GroupsSuite) TestCreateFails() {
 		s.Run(fmt.Sprint("sync ", len(fail)), func() {
 			f := s.open(s.T().TempDir(), 5)
 			f.failSyncs(fail...)
-			_, err := f.Join(workers, 0, 1, hold)
+			_, err := f.Join(context.Background(), workers, 0, 1, hold)
 			s.Require().ErrorIs(err, errDisk)
 			s.Empty(f.List())
 			s.Empty(f.reopen().List())
@@ -252,9 +253,9 @@ func (s *GroupsSuite) TestSyncs() {
 	f.ack(1)
 	step(temp, filepath.Dir(path))
 	m.Leave()
-	s.Require().NoError(f.SetPosition(workers, 1))
+	s.Require().NoError(f.SetPosition(context.Background(), workers, 1))
 	step(temp, filepath.Dir(path))
-	s.Require().NoError(f.Delete(workers))
+	s.Require().NoError(f.Delete(context.Background(), workers))
 	step(filepath.Dir(path))
 }
 
@@ -270,7 +271,7 @@ func (s *GroupsSuite) TestAcksShareWrite() {
 	receive(s, entered)
 	var waiting []<-chan error
 	for _, id := range []uint64{2, 3} {
-		version, err := g.applyAck([]uint64{id})
+		version, err := g.applyAck(context.Background(), []uint64{id})
 		s.Require().NoError(err)
 		waiting = append(waiting, run(func() error { return g.save(version) }))
 	}
@@ -306,7 +307,7 @@ func (s *GroupsSuite) TestRepeatedAckWaitsForWrite() {
 	receive(s, entered)
 
 	g := f.groups[workers]
-	version, err := g.applyAck([]uint64{1})
+	version, err := g.applyAck(context.Background(), []uint64{1})
 	s.Require().NoError(err)
 	repeated := run(func() error { return g.save(version) })
 	proceed <- errDisk
@@ -324,8 +325,8 @@ func (s *GroupsSuite) TestAckRetryAfterFailedWrite() {
 	f := s.open(s.T().TempDir(), 5)
 	f.join(5)
 	f.sync = failedSync
-	s.Require().ErrorIs(f.Ack(workers, []uint64{1}), errDisk)
-	s.Require().ErrorIs(f.Ack(workers, []uint64{1}), errDisk)
+	s.Require().ErrorIs(f.Ack(context.Background(), workers, []uint64{1}), errDisk)
+	s.Require().ErrorIs(f.Ack(context.Background(), workers, []uint64{1}), errDisk)
 	s.Equal(uint64(0), f.reopen().position())
 
 	f.sync = (*os.File).Sync
@@ -346,7 +347,7 @@ func (s *GroupsSuite) TestAckAndDelete() {
 
 	stored := f.runAck(1)
 	receive(s, entered)
-	deleted := run(func() error { return f.Delete(workers) })
+	deleted := run(func() error { return f.Delete(context.Background(), workers) })
 	s.Empty(deleted)
 	proceed <- nil
 	s.Require().NoError(receive(s, stored))
@@ -357,28 +358,28 @@ func (s *GroupsSuite) TestAckAndDelete() {
 	s.NoFileExists(f.path(workers))
 
 	// These found the group before the delete.
-	s.Require().ErrorIs(g.ack([]uint64{2}), ErrNotFound)
-	s.Require().ErrorIs(g.ack([]uint64{6}), ErrNotFound, "ID past the last")
+	s.Require().ErrorIs(g.ack(context.Background(), []uint64{2}), ErrNotFound)
+	s.Require().ErrorIs(g.ack(context.Background(), []uint64{6}), ErrNotFound, "ID past the last")
 	f.topic.set(3, 5)
-	s.Require().ErrorIs(g.ack([]uint64{4}), ErrNotFound)
+	s.Require().ErrorIs(g.ack(context.Background(), []uint64{4}), ErrNotFound)
 	s.Empty(f.warns, "reported removed records for a deleted group")
-	s.Require().ErrorIs(g.nack([]uint64{2}, 0), ErrNotFound)
+	s.Require().ErrorIs(g.nack(context.Background(), []uint64{2}, 0), ErrNotFound)
 	s.NoFileExists(f.path(workers))
-	s.Require().ErrorIs(f.Ack(workers, []uint64{2}), ErrNotFound)
+	s.Require().ErrorIs(f.Ack(context.Background(), workers, []uint64{2}), ErrNotFound)
 	s.Empty(f.reopen().List())
 }
 
 func (s *GroupsSuite) TestDelete() {
 	f := s.open(s.T().TempDir(), 5)
-	s.Require().ErrorIs(f.Delete(workers), ErrNotFound)
-	s.Require().ErrorIs(f.Delete(""), ErrBadName)
+	s.Require().ErrorIs(f.Delete(context.Background(), workers), ErrNotFound)
+	s.Require().ErrorIs(f.Delete(context.Background(), ""), ErrBadName)
 
 	m := f.join(1)
 	f.ack(1, 2)
-	s.Require().ErrorIs(f.Delete(workers), ErrHasMembers)
+	s.Require().ErrorIs(f.Delete(context.Background(), workers), ErrHasMembers)
 	s.FileExists(f.path(workers))
 	m.Leave()
-	s.Require().NoError(f.Delete(workers))
+	s.Require().NoError(f.Delete(context.Background(), workers))
 	s.NoFileExists(f.path(workers))
 
 	// The name starts afresh.
@@ -394,8 +395,8 @@ func (s *GroupsSuite) TestFailedChangeUndone() {
 		// syncs is how many syncs the change makes; the last is the directory's.
 		syncs int
 	}{
-		{name: "delete", syncs: 1, apply: func(f *fixture) error { return f.Delete(workers) }},
-		{name: "move", syncs: 2, apply: func(f *fixture) error { return f.SetPosition(workers, 5) }},
+		{name: "delete", syncs: 1, apply: func(f *fixture) error { return f.Delete(context.Background(), workers) }},
+		{name: "move", syncs: 2, apply: func(f *fixture) error { return f.SetPosition(context.Background(), workers, 5) }},
 	}
 
 	for _, tc := range changes {
@@ -453,11 +454,11 @@ func (s *GroupsSuite) TestSetPosition() {
 			f.topic.set(3, 10)
 			f.ack(3, 5, 6)
 			f.nack(time.Hour, 4)
-			s.Require().ErrorIs(f.SetPosition(workers, 3), ErrHasMembers)
+			s.Require().ErrorIs(f.SetPosition(context.Background(), workers, 3), ErrHasMembers)
 			m.Leave()
 
 			before := f.info()
-			s.Require().ErrorIs(f.SetPosition(tc.group, tc.nextID), tc.expected)
+			s.Require().ErrorIs(f.SetPosition(context.Background(), tc.group, tc.nextID), tc.expected)
 			if tc.expected != nil {
 				s.Equal(before, f.info())
 				return
@@ -479,11 +480,11 @@ func (s *GroupsSuite) TestChangeAfterAckTimeout() {
 		f := s.open(s.T().TempDir(), 5)
 		f.takes(f.join(1), 1, 1)
 		time.Sleep(hold)
-		s.Require().NoError(f.SetPosition(workers, 2))
+		s.Require().NoError(f.SetPosition(context.Background(), workers, 2))
 		m := f.join(1)
 		f.takes(m, 2, 2)
 		time.Sleep(hold)
-		s.Require().NoError(f.Delete(workers))
+		s.Require().NoError(f.Delete(context.Background(), workers))
 		m.GiveBack(2, 2)
 		m.Leave()
 	})
@@ -495,9 +496,9 @@ func (s *GroupsSuite) TestAckAndSetPosition() {
 	f := s.open(s.T().TempDir(), 5)
 	f.join(1).Leave()
 	g := f.groups[workers]
-	version, err := g.applyAck([]uint64{1, 2, 4})
+	version, err := g.applyAck(context.Background(), []uint64{1, 2, 4})
 	s.Require().NoError(err)
-	s.Require().NoError(f.SetPosition(workers, 1))
+	s.Require().NoError(f.SetPosition(context.Background(), workers, 1))
 	s.Require().NoError(g.save(version))
 
 	expected := Info{Name: workers, Lag: 5}
@@ -516,13 +517,13 @@ func (s *GroupsSuite) TestDuringSetPosition() {
 	f.join(1).Leave()
 	g := f.groups[workers]
 	entered, proceed := f.blockWrites()
-	moved := run(func() error { return f.SetPosition(workers, 4) })
+	moved := run(func() error { return f.SetPosition(context.Background(), workers, 4) })
 	receive(s, entered)
 
 	s.False(f.mu.TryRLock(), "a join could get in during the move")
 	s.False(g.fileMu.TryLock(), "an ack could write during the move")
 	s.False(g.mu.TryLock(), "an ack could be applied during the move")
-	acked := run(func() error { return g.ack([]uint64{4}) })
+	acked := run(func() error { return g.ack(context.Background(), []uint64{4}) })
 	proceed <- nil
 	s.Require().NoError(receive(s, moved))
 	receive(s, entered)
@@ -544,7 +545,7 @@ func (s *GroupsSuite) TestDuringDelete() {
 
 		return file.Sync()
 	}
-	s.Require().NoError(f.Delete(workers))
+	s.Require().NoError(f.Delete(context.Background(), workers))
 	s.Equal(1, syncs)
 }
 
@@ -579,4 +580,113 @@ func (s *GroupsSuite) TestTwoTopics() {
 	one.ack(1, 2)
 	s.Equal(uint64(2), one.position())
 	s.Equal(uint64(0), other.position())
+}
+
+// goneCtx is the context of a caller that gave up. locked runs whenever it is
+// asked.
+type goneCtx struct {
+	context.Context
+	locked func()
+}
+
+func (c goneCtx) Err() error {
+	c.locked()
+
+	return context.Canceled
+}
+
+// changesByCaller is every call that changes a group. Before the call the group has a
+// member that holds record 1 (members), has none, or does not exist (absent).
+var changesByCaller = []struct {
+	name    string
+	members bool
+	absent  bool
+	apply   func(ctx context.Context, f *fixture) error
+}{
+	{name: "ack", members: true, apply: func(ctx context.Context, f *fixture) error { return f.Ack(ctx, workers, []uint64{1}) }},
+	{name: "nack", members: true, apply: func(ctx context.Context, f *fixture) error { return f.Nack(ctx, workers, []uint64{1}, 0) }},
+	{name: "move", apply: func(ctx context.Context, f *fixture) error { return f.SetPosition(ctx, workers, 4) }},
+	{name: "delete", apply: func(ctx context.Context, f *fixture) error { return f.Delete(ctx, workers) }},
+	{name: "join", apply: joinAs},
+	{name: "create", absent: true, apply: joinAs},
+}
+
+func joinAs(ctx context.Context, f *fixture) error {
+	_, err := f.Join(ctx, workers, 0, 1, hold)
+
+	return err
+}
+
+// A call whose caller gave up while it waited changes nothing: it asks only
+// once it holds the locks, when nothing can make it wait any more.
+func (s *GroupsSuite) TestCallerGone() {
+	for _, tc := range changesByCaller {
+		s.Run(tc.name, func() {
+			f := s.open(s.T().TempDir(), 5)
+			if !tc.absent {
+				m := f.join(1)
+				f.takes(m, 1, 1)
+				if !tc.members {
+					m.Leave()
+				}
+			}
+			before := f.List()
+
+			asked := false
+			ctx := goneCtx{Context: context.Background(), locked: func() {
+				asked = true
+				if g := f.groups[workers]; g != nil && tc.name != "join" {
+					s.False(g.mu.TryLock(), "asked before the group was locked")
+				} else {
+					s.False(f.mu.TryLock(), "asked before the groups were locked")
+				}
+			}}
+			s.Require().ErrorIs(tc.apply(ctx, f), context.Canceled)
+			s.True(asked)
+			s.Equal(before, f.List())
+			s.Len(f.reopen().List(), len(before))
+		})
+	}
+}
+
+// The caller may also give up between the lookup that finds no group and its
+// creation.
+func (s *GroupsSuite) TestCallerGoneBeforeCreate() {
+	f := s.open(s.T().TempDir(), 5)
+	ctx, cancel := context.WithCancel(context.Background())
+	f.beforeCreate = cancel
+	s.Require().ErrorIs(joinAs(ctx, f), context.Canceled)
+	s.Empty(f.List())
+	s.Empty(f.reopen().List())
+}
+
+// A change that has begun is finished although the caller gives up meanwhile.
+func (s *GroupsSuite) TestCallerGoneDuringChange() {
+	for _, tc := range changesByCaller {
+		if tc.name == "nack" || tc.name == "join" {
+			continue // They write nothing.
+		}
+		s.Run(tc.name, func() {
+			f := s.open(s.T().TempDir(), 5)
+			if !tc.absent {
+				f.join(1).Leave()
+			}
+			before := f.List()
+			ctx, cancel := context.WithCancel(context.Background())
+			f.sync = func(file *os.File) error {
+				cancel()
+
+				return file.Sync()
+			}
+			s.Require().NoError(tc.apply(ctx, f))
+			s.Require().Error(ctx.Err())
+
+			after := f.List()
+			s.NotEqual(before, after)
+			for i := range after {
+				after[i].Members = 0
+			}
+			s.Equal(after, f.reopen().List())
+		})
+	}
 }

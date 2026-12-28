@@ -352,7 +352,7 @@ what the stream still holds.
 | Key                | Action                                                |
 |--------------------|-------------------------------------------------------|
 | `tab`              | move focus between the viewer and the menu            |
-| `↑` `↓` `k` `j`    | select a command (menu focused)                       |
+| `↑` `↓` `k` `j`    | select a command (menu focused), or a group or held record (groups open) |
 | `enter`            | run the selected command                              |
 | `a` `d` `r`        | append / delete / reconcile without touching the menu |
 | `/`                | find records by write time                            |

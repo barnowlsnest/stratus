@@ -205,19 +205,20 @@ Consumer groups: `groups.Groups` holds the groups of one topic. It knows the str
 that returns the first and last ID (`Stream.ReadableRange`), and reads no records. A member is an open
 `ReadGroup`; `Member.Next` gives it a range of IDs and `groupReader` in `cmd/app/server/group.go` reads them.
 Each record goes to one member, the lowest free ID first, and is acked by ID. No goroutine runs in the
-background: `group.update` applies passed deadlines and removed records at the start of every operation, and
-waiting members set a timer to the earliest deadline. Locks are taken in the order `Groups.mu`,
+background: `group.update` applies passed deadlines and removed records at the start of every operation whose
+result depends on them, and waiting members set a timer to the earliest deadline. Locks are taken in the order `Groups.mu`,
 `group.fileMu`, `group.mu`.
 
 - An ack returns once `groups/<hex of name>` in the topic's directory is synced; acks that wait for another's
-  write share the next one, and a caller's cancellation does not cut a write short. After a failed write the
-  next ack writes again. Held records and nack delays are not stored.
+  write share the next one, and after a failed write the next ack writes again. Held records and nack delays are not stored.
+- Every call that changes a group (`Join`, `Ack`, `Nack`, `SetPosition`, `Delete`) checks its context once it holds
+  the locks: a cancelled one changes nothing. A change that has begun is finished, whatever the caller does.
 - `Groups.Load` fails startup on a damaged file, one that is no group's, or a position past the end of the WAL.
 - `ReadGroup` calls `Stream.Watch` before its first `Next`, so no record is missed, and gives back what one
   message has no room for before it sends, as a send may block.
 - A `Delete` removes records from the WAL before the stream's first ID moves, so a read may come back short.
   `groupReader.read` then waits to be woken and reads again, and after `ack_timeout` ends with `ABORTED`; it never
-  skips a record that is still there. `Stream.Del` wakes the tails also when it fails.
+  skips a record that is still there. `Stream.Del` wakes the tails also when it fails after removing some records.
 
 ## Conventions
 

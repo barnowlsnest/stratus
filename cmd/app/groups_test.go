@@ -64,10 +64,10 @@ func (s *TopicsSuite) TestGroupsAfterRestart() {
 			s.Require().NoError(err)
 
 			topicGroups := s.topicGroups(all, topic)
-			member, err := topicGroups.Join(workersGroup, 0, 1, time.Hour)
+			member, err := topicGroups.Join(context.Background(), workersGroup, 0, 1, time.Hour)
 			s.Require().NoError(err)
 			member.Leave()
-			s.Require().NoError(topicGroups.Ack(workersGroup, acked))
+			s.Require().NoError(topicGroups.Ack(context.Background(), workersGroup, acked))
 		}
 	})
 
@@ -100,20 +100,20 @@ func (s *TopicsSuite) TestGroupsUseSettingsAndRange() {
 	s.Require().NoError(err)
 	defaultGroups := s.topicGroups(all, topics.Default)
 
-	member, err := defaultGroups.Join(workersGroup, 0, 100, time.Hour)
+	member, err := defaultGroups.Join(context.Background(), workersGroup, 0, 100, time.Hour)
 	s.Require().NoError(err)
 	defer member.Leave()
 	from, to, err := member.Next(ctx, 100, nil, nil)
 	s.Require().NoError(err)
 	s.Equal([2]uint64{1, 4}, [2]uint64{from, to})
 
-	other, err := defaultGroups.Join("other", 0, 1, time.Hour)
+	other, err := defaultGroups.Join(context.Background(), "other", 0, 1, time.Hour)
 	s.Require().NoError(err)
 	other.Leave()
-	_, err = defaultGroups.Join("third", 0, 1, time.Hour)
+	_, err = defaultGroups.Join(context.Background(), "third", 0, 1, time.Hour)
 	s.ErrorIs(err, groups.ErrLimit)
 
-	s.ErrorIs(defaultGroups.Ack(workersGroup, []uint64{7}), groups.ErrOutOfRange)
+	s.ErrorIs(defaultGroups.Ack(context.Background(), workersGroup, []uint64{7}), groups.ErrOutOfRange)
 
 	_, err = client.Delete(ctx, 3)
 	s.Require().NoError(err)
@@ -129,7 +129,7 @@ func (s *TopicsSuite) TestUnreadableRecordIsNotAcked() {
 	ctx := context.Background()
 	all, _, _ := s.serve(s.T().TempDir(), 0)
 	defaultGroups := s.topicGroups(all, topics.Default)
-	member, err := defaultGroups.Join(workersGroup, 0, 1, time.Hour)
+	member, err := defaultGroups.Join(context.Background(), workersGroup, 0, 1, time.Hour)
 	s.Require().NoError(err)
 	member.Leave()
 
@@ -140,7 +140,7 @@ func (s *TopicsSuite) TestUnreadableRecordIsNotAcked() {
 	s.Require().NoError(err)
 	s.Equal(uint64(1), str.Info().FSRecords)
 
-	s.ErrorIs(defaultGroups.Ack(workersGroup, []uint64{1}), groups.ErrOutOfRange)
+	s.ErrorIs(defaultGroups.Ack(context.Background(), workersGroup, []uint64{1}), groups.ErrOutOfRange)
 }
 
 // run refuses to start over a group's file that is damaged or past the end of

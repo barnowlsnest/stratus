@@ -2,6 +2,7 @@ package groups
 
 import (
 	"cmp"
+	"context"
 	"fmt"
 	"slices"
 	"sync"
@@ -281,9 +282,10 @@ func (g *group) wakeAll() {
 }
 
 // ack marks ids, sorted and without repeats, as processed, and returns once the
-// file says so. The caller's cancellation does not cut the write short.
-func (g *group) ack(ids []uint64) error {
-	version, err := g.applyAck(ids)
+// file says so. Once they are marked, the caller's cancellation does not cut the
+// write short.
+func (g *group) ack(ctx context.Context, ids []uint64) error {
+	version, err := g.applyAck(ctx, ids)
 	if err != nil {
 		return err
 	}
@@ -294,10 +296,13 @@ func (g *group) ack(ids []uint64) error {
 // applyAck changes the state, all of ids or none, and returns the version the
 // file must reach. That is the current one even when ids were all acked before:
 // the write of the earlier ack may still be running, or have failed.
-func (g *group) applyAck(ids []uint64) (version uint64, err error) {
+func (g *group) applyAck(ctx context.Context, ids []uint64) (version uint64, err error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 
+	if err := ctx.Err(); err != nil {
+		return 0, err
+	}
 	// A delete may have come between the lookup and here.
 	if g.deleted {
 		return 0, ErrNotFound
@@ -390,10 +395,13 @@ func (g *group) write(state *fileState, version uint64) error {
 
 // nack gives held records back, to be delivered again after delay. Records no
 // member holds are left alone.
-func (g *group) nack(ids []uint64, delay time.Duration) error {
+func (g *group) nack(ctx context.Context, ids []uint64, delay time.Duration) error {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	// A delete may have come between the lookup and here.
 	if g.deleted {
 		return ErrNotFound
@@ -427,7 +435,7 @@ func (g *group) nack(ids []uint64, delay time.Duration) error {
 
 // setPosition makes next the next record to be delivered and forgets every ack
 // and delay. The caller holds the set's lock, so no one can join meanwhile.
-func (g *group) setPosition(next uint64) error {
+func (g *group) setPosition(ctx context.Context, next uint64) error {
 	g.fileMu.Lock()
 	defer g.fileMu.Unlock()
 	// Held through the write, so an ack counts either before the move, which
@@ -435,6 +443,10 @@ func (g *group) setPosition(next uint64) error {
 	// streams of ones that timed out and other requests to this group.
 	g.mu.Lock()
 	defer g.mu.Unlock()
+
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 
 	first, last := g.update()
 	if len(g.members) > 0 {
@@ -475,12 +487,16 @@ func (g *group) restore(err error) error {
 
 // remove removes the file. An ack in progress then gets ErrNotFound instead of
 // writing the file again. The caller holds the set's lock.
-func (g *group) remove() error {
+func (g *group) remove(ctx context.Context) error {
 	g.fileMu.Lock()
 	defer g.fileMu.Unlock()
 
 	g.mu.Lock()
 	defer g.mu.Unlock()
+
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 
 	g.update()
 	if len(g.members) > 0 {

@@ -40,7 +40,7 @@ func (s *Server) ReadGroup(req *stratusv1.ReadGroupRequest, sender grpc.ServerSt
 	}
 
 	ackTimeout := req.GetAckTimeout().AsDuration()
-	member, err := topicGroups.Join(req.GetGroup(), req.GetStartId(), req.GetMaxUnacked(), ackTimeout)
+	member, err := topicGroups.Join(sender.Context(), req.GetGroup(), req.GetStartId(), req.GetMaxUnacked(), ackTimeout)
 	if err != nil {
 		return toStatus(err)
 	}
@@ -162,26 +162,26 @@ func countConsecutive(recs []*storage.Record, first uint64) int {
 	return len(recs)
 }
 
-func (s *Server) AckGroup(_ context.Context, req *stratusv1.AckGroupRequest) (*stratusv1.AckGroupResponse, error) {
+func (s *Server) AckGroup(ctx context.Context, req *stratusv1.AckGroupRequest) (*stratusv1.AckGroupResponse, error) {
 	topicGroups, err := s.topics.Groups(req.GetTopic())
 	if err != nil {
 		return nil, toStatus(err)
 	}
 
-	if err := topicGroups.Ack(req.GetGroup(), req.GetIds()); err != nil {
+	if err := topicGroups.Ack(ctx, req.GetGroup(), req.GetIds()); err != nil {
 		return nil, toStatus(err)
 	}
 
 	return &stratusv1.AckGroupResponse{}, nil
 }
 
-func (s *Server) NackGroup(_ context.Context, req *stratusv1.NackGroupRequest) (*stratusv1.NackGroupResponse, error) {
+func (s *Server) NackGroup(ctx context.Context, req *stratusv1.NackGroupRequest) (*stratusv1.NackGroupResponse, error) {
 	topicGroups, err := s.topics.Groups(req.GetTopic())
 	if err != nil {
 		return nil, toStatus(err)
 	}
 
-	if err := topicGroups.Nack(req.GetGroup(), req.GetIds(), req.GetDelay().AsDuration()); err != nil {
+	if err := topicGroups.Nack(ctx, req.GetGroup(), req.GetIds(), req.GetDelay().AsDuration()); err != nil {
 		return nil, toStatus(err)
 	}
 
@@ -214,27 +214,27 @@ func (s *Server) ListGroups(_ context.Context, req *stratusv1.ListGroupsRequest)
 }
 
 func (s *Server) SetGroupPosition(
-	_ context.Context, req *stratusv1.SetGroupPositionRequest,
+	ctx context.Context, req *stratusv1.SetGroupPositionRequest,
 ) (*stratusv1.SetGroupPositionResponse, error) {
 	topicGroups, err := s.topics.Groups(req.GetTopic())
 	if err != nil {
 		return nil, toStatus(err)
 	}
 
-	if err := topicGroups.SetPosition(req.GetGroup(), req.GetNextId()); err != nil {
+	if err := topicGroups.SetPosition(ctx, req.GetGroup(), req.GetNextId()); err != nil {
 		return nil, toStatus(err)
 	}
 
 	return &stratusv1.SetGroupPositionResponse{}, nil
 }
 
-func (s *Server) DeleteGroup(_ context.Context, req *stratusv1.DeleteGroupRequest) (*stratusv1.DeleteGroupResponse, error) {
+func (s *Server) DeleteGroup(ctx context.Context, req *stratusv1.DeleteGroupRequest) (*stratusv1.DeleteGroupResponse, error) {
 	topicGroups, err := s.topics.Groups(req.GetTopic())
 	if err != nil {
 		return nil, toStatus(err)
 	}
 
-	if err := topicGroups.Delete(req.GetGroup()); err != nil {
+	if err := topicGroups.Delete(ctx, req.GetGroup()); err != nil {
 		return nil, toStatus(err)
 	}
 

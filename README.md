@@ -275,7 +275,7 @@ send, is the default stream in `wal_dir`.
 - **Cost:** each topic holds up to `cache_size` records in memory, its own open files and its own
   goroutines.
 
-In the Go client pass `stratusv1.WithTopic("orders")` to any call; in the CLI, `--topic orders`; in
+In the Go client pass `stratusv1.WithTopic("orders")` to any call but `ListTopics`; in the CLI, `--topic orders`; in
 the TUI, press `t` and choose or type the name. `ListTopics` returns all names, sorted, with the
 default stream as an empty one.
 
@@ -418,8 +418,10 @@ and a topic can be read both ways at once.
 **Reading.** `ReadGroup` joins the group for as long as the call is open, and creates the group if
 there is none. `start_id` is where a new group starts, `0` being the first record; it is ignored for an
 existing group. `max_unacked` is the most records this consumer holds at once, and `ack_timeout` how
-long it may hold one; both are required. After processing a record, send its ID with `AckGroup`, which
-returns once that is stored. Acknowledging a record again changes nothing, so a failed call can be
+long it may hold one, counted from when the server hands it out, so it includes the wait behind records
+received with it; both are required. After processing a record, send its ID with `AckGroup`, which
+returns once that is stored. If the call is cancelled or times out, the record may or may not be
+acknowledged. Acknowledging a record again changes nothing, so a failed call can be
 repeated.
 
 **How records are shared.** A record goes to whichever consumer has room, the lowest ID first. Records
@@ -491,7 +493,7 @@ some; `DeleteGroup` deletes it. Both are refused with `FAILED_PRECONDITION` whil
 |----------------------------------|------------------------------------------------------------------------------|
 | `NOT_FOUND`                      | a topic that does not exist, on any RPC but `Add`, or a group that does not exist |
 | `INVALID_ARGUMENT`               | topic name over 127 bytes, empty batch, empty record or dedup key, a record over `wal_max_record_size`, `max_records` of 0, timeout over 24h, `ReadRange` with a `0` start or end ID or more than `max_range_records` records, `FindByTime` without a valid `start`, with an `end` before it, or with a token of another request, a group name that is empty or over 127 bytes, `ReadGroup` without `max_unacked` or `ack_timeout`, `AckGroup` or `NackGroup` without IDs, a `delay` below 0 or over 24h |
-| `OUT_OF_RANGE`                   | requested range lies outside the stream window, or the next `FindByTime` page starts at a deleted record, or an ID, `start_id` or `next_id` of a group RPC is outside the topic |
+| `OUT_OF_RANGE`                   | requested range lies outside the stream window, or the next `FindByTime` page starts at a deleted record, or, on a group RPC, an ID to ack or nack is `0` or past the last record, or `next_id`, or the `start_id` of a new group, is outside the topic |
 | `FAILED_PRECONDITION`            | `SetGroupPosition` or `DeleteGroup` on a group with members                  |
 | `ABORTED`                        | a member of a group held a record longer than its `ack_timeout`              |
 | `ALREADY_EXISTS`                 | every record in the batch was a duplicate                                    |
@@ -589,7 +591,8 @@ Reading through a [consumer group](#consumer-groups):
 ctx, cancel := context.WithCancel(ctx)
 defer cancel() // leaves the group
 
-// Join "workers" from the first record, hold up to 32 records, 30s each.
+// Join "workers" from the first record and hold up to 32 records. Each must be
+// acked within 30s of being handed out, its wait behind the others included.
 tail, err := c.ReadGroup(ctx, "workers", 0, 32, 30*time.Second, stratusv1.WithTopic("orders"))
 if err != nil {
     return err
@@ -636,19 +639,19 @@ Settings come from flags or environment variables of the same name (uppercased).
 | `wal_dir`                 | —           | WAL segment directory (required)                                                                                             |
 | `log_level`               | `info`      | log level                                                                                                                    |
 | `dedup_window`            | `1m`        | how long a dedup key is remembered, including across a restart                                                               |
-| `shutdown_timeout`        | `30s`       | on SIGINT/SIGTERM, how long open RPCs may run before the server forces a stop; tails end at once with `UNAVAILABLE`          |
+| `shutdown_timeout`        | `30s`       | on SIGINT/SIGTERM, how long open RPCs may run before the server forces a stop; tails and group reads end at once with `UNAVAILABLE` |
 | `start_timeout`           | `30s`       | how long startup waits for a topic to load its cache before it fails; raise it for a large `cache_size` or a slow disk       |
 | `cache_size`              | `4096`      | how many of the newest records are kept in memory                                                                            |
 | `subscriber_buffer`       | `1024`      | records the WAL follower can queue for the cache; keep it at or below `cache_size`                                           |
 | `wal_batch_size`          | `16`        | WAL records per fsync batch                                                                                                  |
 | `wal_max_segment_size`    | `64MB`      | segment size before rotation                                                                                                 |
 | `wal_max_record_size`     | `8MB`       | largest single record the WAL accepts, `INVALID_ARGUMENT` above it; `grpc_max_recv_msg_size` applies first, so at its default `Add` rejects a 4 MiB record with `RESOURCE_EXHAUSTED` |
-| `max_batch_read_size`     | `1024`      | most records in one `ReadOffset` message                                                                                     |
+| `max_batch_read_size`     | `1024`      | most records in one `ReadOffset` or `ReadGroup` message                                                                                     |
 | `max_topics`              | `64`        | most topics besides the default one; `0` turns named topics off, a negative value fails startup                              |
 | `max_groups`              | `16`        | most consumer groups of each topic; `0` turns them off, a negative value fails startup                                       |
 | `max_group_unacked`       | `512`       | most records of one group that are held, delayed or acknowledged ahead of its position, together; below `1` fails startup    |
 | `max_range_records`       | `128`       | most records one `ReadRange` or one `FindByTime` page returns; a longer `ReadRange` is `INVALID_ARGUMENT`; `0` or below keeps the default                   |
-| `max_read_bytes`          | `32000`     | most encoded bytes in one `ReadOffset` message or `FindByTime` page; see [Tail message size](#tail-message-size)                                  |
+| `max_read_bytes`          | `32000`     | most encoded bytes in one `ReadOffset` or `ReadGroup` message or `FindByTime` page; see [Tail message size](#tail-message-size)                                  |
 | `max_concurrent_streams`  | `4096`      | most simultaneous gRPC streams per connection (e.g. `ReadOffset` tails); `0` or below keeps the default                      |
 | `grpc_keepalive_time`     | `2m`        | idle time before the server pings a connection, so NATs and load balancers keep long-lived tails open; `0` keeps the default |
 | `grpc_keepalive_timeout`  | `20s`       | how long the server waits for a keepalive ping ack before closing the connection; `0` or below keeps the default             |
