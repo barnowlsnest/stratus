@@ -1,0 +1,154 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1080 576" width="1080" height="576" role="img" aria-labelledby="t d">
+  <title id="t">Consumer groups</title>
+  <desc id="d">A shop writes to two topics, orders and logs. The group shipping reads orders with two consumers, A and B; the group billing reads it with one, C. The shop adds orders 1 to 6. Each group will get all of them. In shipping, A gets 1–3 and B gets 4–6. In billing, C gets 1–3. B acks 4–6. The position of shipping stays at 0, because 1–3 are not acked yet. A crashes. Its stream ends, and 1–3 go back to the group. B gets 1–3. If A had shipped one of them already, it is processed twice. B acks 1–3. The position of shipping jumps to 6. No order was lost. A record is added to logs. No consumer of orders gets it. Meanwhile C acks 1 to 3, gets 4 to 6 and acks them, with a position of its own.</desc>
+  <style>
+    .bg    { fill: #ffffff; stroke: #d0d7de; }
+    .box   { fill: #f6f8fa; stroke: #d0d7de; stroke-width: 1.5; }
+    .cell  { fill: #eaeef2; stroke: #afb8c1; stroke-width: 1.5; }
+    .slot  { fill: none; stroke: #afb8c1; stroke-dasharray: 3 3; }
+    .title { font: 700 15px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; fill: #1f2328; }
+    .head  { font: 700 22px system-ui, -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; fill: #1f2328; }
+    .cap   { font: 600 18px system-ui, -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; fill: #1f2328; }
+    .sub   { font: 14px system-ui, -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; fill: #59636e; }
+    .num   { font: 700 16px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; fill: #1f2328; }
+    .on    { font: 700 16px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; fill: #ffffff; }
+    .link  { fill: none; stroke: #59636e; stroke-width: 1.5; }
+    .tip   { fill: #59636e; }
+    .a     { fill: #b45309; stroke: #b45309; }
+    .b     { fill: #2563eb; stroke: #2563eb; }
+    .c     { fill: #7c3aed; stroke: #7c3aed; }
+    .done  { fill: #047857; stroke: #047857; }
+    .edge  { fill: none; stroke-width: 2; }
+    .lost  { fill: none; stroke: #cf222e; stroke-width: 2; stroke-dasharray: 6 4; }
+    .bad   { font: 600 14px system-ui, -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; fill: #cf222e; }
+    @media (prefers-color-scheme: dark) {
+      .bg    { fill: #0d1117; stroke: #30363d; }
+      .box   { fill: #161b22; stroke: #30363d; }
+      .cell  { fill: #21262d; stroke: #6e7681; }
+      .slot  { stroke: #6e7681; }
+      .title, .head, .cap, .num { fill: #e6edf3; }
+      .sub, .tip { fill: #9198a1; }
+      .link  { stroke: #9198a1; }
+      .lost  { stroke: #f85149; }
+      .bad   { fill: #f85149; }
+      .edge.a { stroke: #f59e0b; }
+      .edge.b { stroke: #60a5fa; }
+      .edge.c { stroke: #a78bfa; }
+      .edge.done { stroke: #10b981; }
+    }
+  </style>
+  <defs>
+    <marker id="tip" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto">
+      <path d="M0,0 L10,5 L0,10 z" class="tip"/>
+    </marker>
+  </defs>
+
+  <rect class="bg" x="0.5" y="0.5" width="1079" height="575" rx="12"/>
+  <text class="head" x="30" y="44">One topic, two consumer groups</text>
+  <text class="sub" x="30" y="68">a shop: shipping shares the orders between two consumers, billing gets every order too; max_unacked is 3</text>
+  <rect class="cell" x="30" y="84" width="14" height="14" rx="3"/>
+  <text class="sub" x="51" y="96">waiting</text>
+  <rect class="a" x="133.8" y="84" width="14" height="14" rx="3"/>
+  <text class="sub" x="154.8" y="96">held by A</text>
+  <rect class="b" x="252.40000000000003" y="84" width="14" height="14" rx="3"/>
+  <text class="sub" x="273.40000000000003" y="96">held by B</text>
+  <rect class="c" x="371.00000000000006" y="84" width="14" height="14" rx="3"/>
+  <text class="sub" x="392.00000000000006" y="96">held by C</text>
+  <rect class="done" x="489.6000000000001" y="84" width="14" height="14" rx="3"/>
+  <text class="sub" x="510.6000000000001" y="96">acked</text>
+  <rect class="box" x="30" y="116" width="640" height="76" rx="8"/>
+  <text class="title" x="48" y="150">topic "orders"</text>
+  <text class="sub" x="48" y="171">its own WAL and IDs</text>
+  <rect class="cell" x="230" y="134" width="40" height="40" rx="5"/><text class="num" x="250.0" y="160" text-anchor="middle">1</text>
+  <rect class="cell" x="280" y="134" width="40" height="40" rx="5"/><text class="num" x="300.0" y="160" text-anchor="middle">2</text>
+  <rect class="cell" x="330" y="134" width="40" height="40" rx="5"/><text class="num" x="350.0" y="160" text-anchor="middle">3</text>
+  <rect class="cell" x="380" y="134" width="40" height="40" rx="5"/><text class="num" x="400.0" y="160" text-anchor="middle">4</text>
+  <rect class="cell" x="430" y="134" width="40" height="40" rx="5"/><text class="num" x="450.0" y="160" text-anchor="middle">5</text>
+  <rect class="cell" x="480" y="134" width="40" height="40" rx="5"/><text class="num" x="500.0" y="160" text-anchor="middle">6</text>
+  <rect class="box" x="690" y="116" width="360" height="76" rx="8"/>
+  <text class="title" x="708" y="150">topic "logs"</text>
+  <text class="sub" x="708" y="171">no group reads it</text>
+  <rect class="cell" x="870" y="134" width="40" height="40" rx="5"/><text class="num" x="890.0" y="160" text-anchor="middle">1</text>
+  <rect class="cell" x="920" y="134" width="40" height="40" rx="5"/><text class="num" x="940.0" y="160" text-anchor="middle">2</text>
+  <g opacity="0"><animate attributeName="opacity" dur="31.5s" repeatCount="indefinite" values="0;0;1;1" keyTimes="0;0.8571;0.8762;1"/><rect class="cell" x="970" y="134" width="40" height="40" rx="5"/><text class="num" x="990.0" y="160" text-anchor="middle">3</text><rect class="edge done" x="966" y="130" width="48" height="48" rx="7"/></g>
+  <path class="link" d="M350,192 V222" marker-end="url(#tip)"/>
+  <path class="link" d="M620,192 V207 H870 V222" marker-end="url(#tip)"/>
+  <rect class="box" x="30" y="224" width="640" height="262" rx="8"/>
+  <text class="title" x="48" y="250">group "shipping"</text>
+  <rect class="box" x="690" y="224" width="360" height="262" rx="8"/>
+  <text class="title" x="708" y="250">group "billing"</text>
+  <rect class="slot" x="48" y="264" width="40" height="40" rx="5"/>
+  <rect class="slot" x="96" y="264" width="40" height="40" rx="5"/>
+  <rect class="slot" x="144" y="264" width="40" height="40" rx="5"/>
+  <rect class="slot" x="192" y="264" width="40" height="40" rx="5"/>
+  <rect class="slot" x="240" y="264" width="40" height="40" rx="5"/>
+  <rect class="slot" x="288" y="264" width="40" height="40" rx="5"/>
+  <rect class="slot" x="708" y="264" width="40" height="40" rx="5"/>
+  <rect class="slot" x="756" y="264" width="40" height="40" rx="5"/>
+  <rect class="slot" x="804" y="264" width="40" height="40" rx="5"/>
+  <rect class="slot" x="852" y="264" width="40" height="40" rx="5"/>
+  <rect class="slot" x="900" y="264" width="40" height="40" rx="5"/>
+  <rect class="slot" x="948" y="264" width="40" height="40" rx="5"/>
+  <text class="sub" x="48" y="330">position</text>
+  <g opacity="1"><animate attributeName="opacity" dur="31.5s" repeatCount="indefinite" values="1;1;0;0" keyTimes="0;0.7143;0.7238;1"/><text class="num" x="106" y="330">0</text></g>
+  <g opacity="0"><animate attributeName="opacity" dur="31.5s" repeatCount="indefinite" values="0;0;1;1" keyTimes="0;0.7238;0.7333;1"/><text class="num" x="106" y="330">6</text></g>
+  <text class="sub" x="130" y="330">acked_ahead</text>
+  <g opacity="1"><animate attributeName="opacity" dur="31.5s" repeatCount="indefinite" values="1;1;0;0;1;1" keyTimes="0;0.2857;0.2952;0.7238;0.7333;1"/><text class="num" x="222" y="330">0</text></g>
+  <g opacity="0"><animate attributeName="opacity" dur="31.5s" repeatCount="indefinite" values="0;0;1;1;0;0" keyTimes="0;0.2952;0.3048;0.7143;0.7238;1"/><text class="num" x="222" y="330">3</text></g>
+  <text class="sub" x="246" y="330">held</text>
+  <g opacity="0"><animate attributeName="opacity" dur="31.5s" repeatCount="indefinite" values="1;1;0;0;1;1;0;0;1;1" keyTimes="0;0.1429;0.1524;0.4381;0.4476;0.5714;0.581;0.7238;0.7333;1"/><text class="num" x="280" y="330">0</text></g>
+  <g opacity="1"><animate attributeName="opacity" dur="31.5s" repeatCount="indefinite" values="0;0;1;1;0;0" keyTimes="0;0.1524;0.1619;0.2857;0.2952;1"/><text class="num" x="280" y="330">6</text></g>
+  <g opacity="0"><animate attributeName="opacity" dur="31.5s" repeatCount="indefinite" values="0;0;1;1;0;0;1;1;0;0" keyTimes="0;0.2952;0.3048;0.4286;0.4381;0.581;0.5905;0.7143;0.7238;1"/><text class="num" x="280" y="330">3</text></g>
+  <text class="sub" x="304" y="330">lag</text>
+  <g opacity="1"><animate attributeName="opacity" dur="31.5s" repeatCount="indefinite" values="1;1;0;0" keyTimes="0;0.2857;0.2952;1"/><text class="num" x="330" y="330">6</text></g>
+  <g opacity="0"><animate attributeName="opacity" dur="31.5s" repeatCount="indefinite" values="0;0;1;1;0;0" keyTimes="0;0.2952;0.3048;0.7143;0.7238;1"/><text class="num" x="330" y="330">3</text></g>
+  <g opacity="0"><animate attributeName="opacity" dur="31.5s" repeatCount="indefinite" values="0;0;1;1" keyTimes="0;0.7238;0.7333;1"/><text class="num" x="330" y="330">0</text></g>
+  <text class="sub" x="708" y="330">position</text>
+  <g opacity="1"><animate attributeName="opacity" dur="31.5s" repeatCount="indefinite" values="1;1;0;0" keyTimes="0;0.2857;0.2952;1"/><text class="num" x="766" y="330">0</text></g>
+  <g opacity="0"><animate attributeName="opacity" dur="31.5s" repeatCount="indefinite" values="0;0;1;1;0;0" keyTimes="0;0.2952;0.3048;0.5714;0.581;1"/><text class="num" x="766" y="330">3</text></g>
+  <g opacity="0"><animate attributeName="opacity" dur="31.5s" repeatCount="indefinite" values="0;0;1;1" keyTimes="0;0.581;0.5905;1"/><text class="num" x="766" y="330">6</text></g>
+  <text class="sub" x="790" y="330">acked_ahead</text>
+  <text class="num" x="882" y="330">0</text>
+  <text class="sub" x="906" y="330">held</text>
+  <g opacity="0"><animate attributeName="opacity" dur="31.5s" repeatCount="indefinite" values="1;1;0;0;1;1" keyTimes="0;0.1429;0.1524;0.581;0.5905;1"/><text class="num" x="940" y="330">0</text></g>
+  <g opacity="1"><animate attributeName="opacity" dur="31.5s" repeatCount="indefinite" values="0;0;1;1;0;0" keyTimes="0;0.1524;0.1619;0.5714;0.581;1"/><text class="num" x="940" y="330">3</text></g>
+  <text class="sub" x="964" y="330">lag</text>
+  <g opacity="1"><animate attributeName="opacity" dur="31.5s" repeatCount="indefinite" values="1;1;0;0" keyTimes="0;0.2857;0.2952;1"/><text class="num" x="990" y="330">6</text></g>
+  <g opacity="0"><animate attributeName="opacity" dur="31.5s" repeatCount="indefinite" values="0;0;1;1;0;0" keyTimes="0;0.2952;0.3048;0.5714;0.581;1"/><text class="num" x="990" y="330">3</text></g>
+  <g opacity="0"><animate attributeName="opacity" dur="31.5s" repeatCount="indefinite" values="0;0;1;1" keyTimes="0;0.581;0.5905;1"/><text class="num" x="990" y="330">0</text></g>
+  <g opacity="1"><animate attributeName="opacity" dur="31.5s" repeatCount="indefinite" values="1;1;0;0" keyTimes="0;0.4286;0.4476;1"/><rect class="bg" x="48" y="350" width="292" height="118" rx="7"/><rect class="edge a" x="48" y="350" width="292" height="118" rx="7"/><text class="title" x="64" y="378">consumer A</text></g>
+  <g opacity="0"><animate attributeName="opacity" dur="31.5s" repeatCount="indefinite" values="0;0;1;1" keyTimes="0;0.4286;0.4476;1"/><rect class="lost" x="48" y="350" width="292" height="118" rx="7"/><text class="title" x="64" y="378">consumer A</text><text class="bad" x="324" y="378" text-anchor="end">crashed, stream ended</text></g>
+  <rect class="bg" x="360" y="350" width="292" height="118" rx="7"/>
+  <rect class="edge b" x="360" y="350" width="292" height="118" rx="7"/>
+  <text class="title" x="376" y="378">consumer B</text>
+  <rect class="bg" x="708" y="350" width="324" height="118" rx="7"/>
+  <rect class="edge c" x="708" y="350" width="324" height="118" rx="7"/>
+  <text class="title" x="724" y="378">consumer C</text>
+  <g opacity="1"><animate attributeName="opacity" dur="31.5s" repeatCount="indefinite" values="1;1;0;0" keyTimes="0;0.4286;0.4476;1"/><rect class="slot" x="64" y="406" width="40" height="40" rx="5"/><rect class="slot" x="112" y="406" width="40" height="40" rx="5"/><rect class="slot" x="160" y="406" width="40" height="40" rx="5"/></g>
+  <rect class="slot" x="376" y="406" width="40" height="40" rx="5"/>
+  <rect class="slot" x="424" y="406" width="40" height="40" rx="5"/>
+  <rect class="slot" x="472" y="406" width="40" height="40" rx="5"/>
+  <rect class="slot" x="724" y="406" width="40" height="40" rx="5"/>
+  <rect class="slot" x="772" y="406" width="40" height="40" rx="5"/>
+  <rect class="slot" x="820" y="406" width="40" height="40" rx="5"/>
+  <g transform="translate(64,406)"><animateTransform attributeName="transform" type="translate" dur="31.5s" repeatCount="indefinite" values="48,264;48,264;64,406;64,406;48,264;48,264;376,406;376,406;48,264;48,264" keyTimes="0;0.1429;0.1619;0.4286;0.4476;0.5714;0.5905;0.7143;0.7333;1"/><g opacity="0"><animate attributeName="opacity" dur="31.5s" repeatCount="indefinite" values="1;1;0;0;1;1;0;0" keyTimes="0;0.1429;0.1619;0.4286;0.4476;0.5714;0.5905;1"/><rect class="cell" width="40" height="40" rx="5"/><text class="num" x="20.0" y="26" text-anchor="middle">1</text></g><g opacity="1"><animate attributeName="opacity" dur="31.5s" repeatCount="indefinite" values="0;0;1;1;0;0" keyTimes="0;0.1429;0.1619;0.4286;0.4476;1"/><rect class="a" width="40" height="40" rx="5"/><text class="on" x="20.0" y="26" text-anchor="middle">1</text></g><g opacity="0"><animate attributeName="opacity" dur="31.5s" repeatCount="indefinite" values="0;0;1;1;0;0" keyTimes="0;0.5714;0.5905;0.7143;0.7333;1"/><rect class="b" width="40" height="40" rx="5"/><text class="on" x="20.0" y="26" text-anchor="middle">1</text></g><g opacity="0"><animate attributeName="opacity" dur="31.5s" repeatCount="indefinite" values="0;0;1;1" keyTimes="0;0.7143;0.7333;1"/><rect class="done" width="40" height="40" rx="5"/><text class="on" x="20.0" y="26" text-anchor="middle">1</text></g></g>
+  <g transform="translate(724,406)"><animateTransform attributeName="transform" type="translate" dur="31.5s" repeatCount="indefinite" values="708,264;708,264;724,406;724,406;708,264;708,264" keyTimes="0;0.1429;0.1619;0.2857;0.3048;1"/><g opacity="0"><animate attributeName="opacity" dur="31.5s" repeatCount="indefinite" values="1;1;0;0" keyTimes="0;0.1429;0.1619;1"/><rect class="cell" width="40" height="40" rx="5"/><text class="num" x="20.0" y="26" text-anchor="middle">1</text></g><g opacity="1"><animate attributeName="opacity" dur="31.5s" repeatCount="indefinite" values="0;0;1;1;0;0" keyTimes="0;0.1429;0.1619;0.2857;0.3048;1"/><rect class="c" width="40" height="40" rx="5"/><text class="on" x="20.0" y="26" text-anchor="middle">1</text></g><g opacity="0"><animate attributeName="opacity" dur="31.5s" repeatCount="indefinite" values="0;0;1;1" keyTimes="0;0.2857;0.3048;1"/><rect class="done" width="40" height="40" rx="5"/><text class="on" x="20.0" y="26" text-anchor="middle">1</text></g></g>
+  <g transform="translate(112,406)"><animateTransform attributeName="transform" type="translate" dur="31.5s" repeatCount="indefinite" values="96,264;96,264;112,406;112,406;96,264;96,264;424,406;424,406;96,264;96,264" keyTimes="0;0.1429;0.1619;0.4286;0.4476;0.5714;0.5905;0.7143;0.7333;1"/><g opacity="0"><animate attributeName="opacity" dur="31.5s" repeatCount="indefinite" values="1;1;0;0;1;1;0;0" keyTimes="0;0.1429;0.1619;0.4286;0.4476;0.5714;0.5905;1"/><rect class="cell" width="40" height="40" rx="5"/><text class="num" x="20.0" y="26" text-anchor="middle">2</text></g><g opacity="1"><animate attributeName="opacity" dur="31.5s" repeatCount="indefinite" values="0;0;1;1;0;0" keyTimes="0;0.1429;0.1619;0.4286;0.4476;1"/><rect class="a" width="40" height="40" rx="5"/><text class="on" x="20.0" y="26" text-anchor="middle">2</text></g><g opacity="0"><animate attributeName="opacity" dur="31.5s" repeatCount="indefinite" values="0;0;1;1;0;0" keyTimes="0;0.5714;0.5905;0.7143;0.7333;1"/><rect class="b" width="40" height="40" rx="5"/><text class="on" x="20.0" y="26" text-anchor="middle">2</text></g><g opacity="0"><animate attributeName="opacity" dur="31.5s" repeatCount="indefinite" values="0;0;1;1" keyTimes="0;0.7143;0.7333;1"/><rect class="done" width="40" height="40" rx="5"/><text class="on" x="20.0" y="26" text-anchor="middle">2</text></g></g>
+  <g transform="translate(772,406)"><animateTransform attributeName="transform" type="translate" dur="31.5s" repeatCount="indefinite" values="756,264;756,264;772,406;772,406;756,264;756,264" keyTimes="0;0.1429;0.1619;0.2857;0.3048;1"/><g opacity="0"><animate attributeName="opacity" dur="31.5s" repeatCount="indefinite" values="1;1;0;0" keyTimes="0;0.1429;0.1619;1"/><rect class="cell" width="40" height="40" rx="5"/><text class="num" x="20.0" y="26" text-anchor="middle">2</text></g><g opacity="1"><animate attributeName="opacity" dur="31.5s" repeatCount="indefinite" values="0;0;1;1;0;0" keyTimes="0;0.1429;0.1619;0.2857;0.3048;1"/><rect class="c" width="40" height="40" rx="5"/><text class="on" x="20.0" y="26" text-anchor="middle">2</text></g><g opacity="0"><animate attributeName="opacity" dur="31.5s" repeatCount="indefinite" values="0;0;1;1" keyTimes="0;0.2857;0.3048;1"/><rect class="done" width="40" height="40" rx="5"/><text class="on" x="20.0" y="26" text-anchor="middle">2</text></g></g>
+  <g transform="translate(160,406)"><animateTransform attributeName="transform" type="translate" dur="31.5s" repeatCount="indefinite" values="144,264;144,264;160,406;160,406;144,264;144,264;472,406;472,406;144,264;144,264" keyTimes="0;0.1429;0.1619;0.4286;0.4476;0.5714;0.5905;0.7143;0.7333;1"/><g opacity="0"><animate attributeName="opacity" dur="31.5s" repeatCount="indefinite" values="1;1;0;0;1;1;0;0" keyTimes="0;0.1429;0.1619;0.4286;0.4476;0.5714;0.5905;1"/><rect class="cell" width="40" height="40" rx="5"/><text class="num" x="20.0" y="26" text-anchor="middle">3</text></g><g opacity="1"><animate attributeName="opacity" dur="31.5s" repeatCount="indefinite" values="0;0;1;1;0;0" keyTimes="0;0.1429;0.1619;0.4286;0.4476;1"/><rect class="a" width="40" height="40" rx="5"/><text class="on" x="20.0" y="26" text-anchor="middle">3</text></g><g opacity="0"><animate attributeName="opacity" dur="31.5s" repeatCount="indefinite" values="0;0;1;1;0;0" keyTimes="0;0.5714;0.5905;0.7143;0.7333;1"/><rect class="b" width="40" height="40" rx="5"/><text class="on" x="20.0" y="26" text-anchor="middle">3</text></g><g opacity="0"><animate attributeName="opacity" dur="31.5s" repeatCount="indefinite" values="0;0;1;1" keyTimes="0;0.7143;0.7333;1"/><rect class="done" width="40" height="40" rx="5"/><text class="on" x="20.0" y="26" text-anchor="middle">3</text></g></g>
+  <g transform="translate(820,406)"><animateTransform attributeName="transform" type="translate" dur="31.5s" repeatCount="indefinite" values="804,264;804,264;820,406;820,406;804,264;804,264" keyTimes="0;0.1429;0.1619;0.2857;0.3048;1"/><g opacity="0"><animate attributeName="opacity" dur="31.5s" repeatCount="indefinite" values="1;1;0;0" keyTimes="0;0.1429;0.1619;1"/><rect class="cell" width="40" height="40" rx="5"/><text class="num" x="20.0" y="26" text-anchor="middle">3</text></g><g opacity="1"><animate attributeName="opacity" dur="31.5s" repeatCount="indefinite" values="0;0;1;1;0;0" keyTimes="0;0.1429;0.1619;0.2857;0.3048;1"/><rect class="c" width="40" height="40" rx="5"/><text class="on" x="20.0" y="26" text-anchor="middle">3</text></g><g opacity="0"><animate attributeName="opacity" dur="31.5s" repeatCount="indefinite" values="0;0;1;1" keyTimes="0;0.2857;0.3048;1"/><rect class="done" width="40" height="40" rx="5"/><text class="on" x="20.0" y="26" text-anchor="middle">3</text></g></g>
+  <g transform="translate(376,406)"><animateTransform attributeName="transform" type="translate" dur="31.5s" repeatCount="indefinite" values="192,264;192,264;376,406;376,406;192,264;192,264" keyTimes="0;0.1429;0.1619;0.2857;0.3048;1"/><g opacity="0"><animate attributeName="opacity" dur="31.5s" repeatCount="indefinite" values="1;1;0;0" keyTimes="0;0.1429;0.1619;1"/><rect class="cell" width="40" height="40" rx="5"/><text class="num" x="20.0" y="26" text-anchor="middle">4</text></g><g opacity="1"><animate attributeName="opacity" dur="31.5s" repeatCount="indefinite" values="0;0;1;1;0;0" keyTimes="0;0.1429;0.1619;0.2857;0.3048;1"/><rect class="b" width="40" height="40" rx="5"/><text class="on" x="20.0" y="26" text-anchor="middle">4</text></g><g opacity="0"><animate attributeName="opacity" dur="31.5s" repeatCount="indefinite" values="0;0;1;1" keyTimes="0;0.2857;0.3048;1"/><rect class="done" width="40" height="40" rx="5"/><text class="on" x="20.0" y="26" text-anchor="middle">4</text></g></g>
+  <g transform="translate(852,264)"><animateTransform attributeName="transform" type="translate" dur="31.5s" repeatCount="indefinite" values="852,264;852,264;724,406;724,406;852,264;852,264" keyTimes="0;0.2857;0.3048;0.5714;0.5905;1"/><g opacity="1"><animate attributeName="opacity" dur="31.5s" repeatCount="indefinite" values="1;1;0;0" keyTimes="0;0.2857;0.3048;1"/><rect class="cell" width="40" height="40" rx="5"/><text class="num" x="20.0" y="26" text-anchor="middle">4</text></g><g opacity="0"><animate attributeName="opacity" dur="31.5s" repeatCount="indefinite" values="0;0;1;1;0;0" keyTimes="0;0.2857;0.3048;0.5714;0.5905;1"/><rect class="c" width="40" height="40" rx="5"/><text class="on" x="20.0" y="26" text-anchor="middle">4</text></g><g opacity="0"><animate attributeName="opacity" dur="31.5s" repeatCount="indefinite" values="0;0;1;1" keyTimes="0;0.5714;0.5905;1"/><rect class="done" width="40" height="40" rx="5"/><text class="on" x="20.0" y="26" text-anchor="middle">4</text></g></g>
+  <g transform="translate(424,406)"><animateTransform attributeName="transform" type="translate" dur="31.5s" repeatCount="indefinite" values="240,264;240,264;424,406;424,406;240,264;240,264" keyTimes="0;0.1429;0.1619;0.2857;0.3048;1"/><g opacity="0"><animate attributeName="opacity" dur="31.5s" repeatCount="indefinite" values="1;1;0;0" keyTimes="0;0.1429;0.1619;1"/><rect class="cell" width="40" height="40" rx="5"/><text class="num" x="20.0" y="26" text-anchor="middle">5</text></g><g opacity="1"><animate attributeName="opacity" dur="31.5s" repeatCount="indefinite" values="0;0;1;1;0;0" keyTimes="0;0.1429;0.1619;0.2857;0.3048;1"/><rect class="b" width="40" height="40" rx="5"/><text class="on" x="20.0" y="26" text-anchor="middle">5</text></g><g opacity="0"><animate attributeName="opacity" dur="31.5s" repeatCount="indefinite" values="0;0;1;1" keyTimes="0;0.2857;0.3048;1"/><rect class="done" width="40" height="40" rx="5"/><text class="on" x="20.0" y="26" text-anchor="middle">5</text></g></g>
+  <g transform="translate(900,264)"><animateTransform attributeName="transform" type="translate" dur="31.5s" repeatCount="indefinite" values="900,264;900,264;772,406;772,406;900,264;900,264" keyTimes="0;0.2857;0.3048;0.5714;0.5905;1"/><g opacity="1"><animate attributeName="opacity" dur="31.5s" repeatCount="indefinite" values="1;1;0;0" keyTimes="0;0.2857;0.3048;1"/><rect class="cell" width="40" height="40" rx="5"/><text class="num" x="20.0" y="26" text-anchor="middle">5</text></g><g opacity="0"><animate attributeName="opacity" dur="31.5s" repeatCount="indefinite" values="0;0;1;1;0;0" keyTimes="0;0.2857;0.3048;0.5714;0.5905;1"/><rect class="c" width="40" height="40" rx="5"/><text class="on" x="20.0" y="26" text-anchor="middle">5</text></g><g opacity="0"><animate attributeName="opacity" dur="31.5s" repeatCount="indefinite" values="0;0;1;1" keyTimes="0;0.5714;0.5905;1"/><rect class="done" width="40" height="40" rx="5"/><text class="on" x="20.0" y="26" text-anchor="middle">5</text></g></g>
+  <g transform="translate(472,406)"><animateTransform attributeName="transform" type="translate" dur="31.5s" repeatCount="indefinite" values="288,264;288,264;472,406;472,406;288,264;288,264" keyTimes="0;0.1429;0.1619;0.2857;0.3048;1"/><g opacity="0"><animate attributeName="opacity" dur="31.5s" repeatCount="indefinite" values="1;1;0;0" keyTimes="0;0.1429;0.1619;1"/><rect class="cell" width="40" height="40" rx="5"/><text class="num" x="20.0" y="26" text-anchor="middle">6</text></g><g opacity="1"><animate attributeName="opacity" dur="31.5s" repeatCount="indefinite" values="0;0;1;1;0;0" keyTimes="0;0.1429;0.1619;0.2857;0.3048;1"/><rect class="b" width="40" height="40" rx="5"/><text class="on" x="20.0" y="26" text-anchor="middle">6</text></g><g opacity="0"><animate attributeName="opacity" dur="31.5s" repeatCount="indefinite" values="0;0;1;1" keyTimes="0;0.2857;0.3048;1"/><rect class="done" width="40" height="40" rx="5"/><text class="on" x="20.0" y="26" text-anchor="middle">6</text></g></g>
+  <g transform="translate(948,264)"><animateTransform attributeName="transform" type="translate" dur="31.5s" repeatCount="indefinite" values="948,264;948,264;820,406;820,406;948,264;948,264" keyTimes="0;0.2857;0.3048;0.5714;0.5905;1"/><g opacity="1"><animate attributeName="opacity" dur="31.5s" repeatCount="indefinite" values="1;1;0;0" keyTimes="0;0.2857;0.3048;1"/><rect class="cell" width="40" height="40" rx="5"/><text class="num" x="20.0" y="26" text-anchor="middle">6</text></g><g opacity="0"><animate attributeName="opacity" dur="31.5s" repeatCount="indefinite" values="0;0;1;1;0;0" keyTimes="0;0.2857;0.3048;0.5714;0.5905;1"/><rect class="c" width="40" height="40" rx="5"/><text class="on" x="20.0" y="26" text-anchor="middle">6</text></g><g opacity="0"><animate attributeName="opacity" dur="31.5s" repeatCount="indefinite" values="0;0;1;1" keyTimes="0;0.5714;0.5905;1"/><rect class="done" width="40" height="40" rx="5"/><text class="on" x="20.0" y="26" text-anchor="middle">6</text></g></g>
+  <rect class="box" x="30" y="504" width="1020" height="52" rx="8"/>
+  <g opacity="0"><animate attributeName="opacity" dur="31.5s" repeatCount="indefinite" values="1;1;0;0" keyTimes="0;0.1429;0.1524;1"/><text class="sub" x="48" y="535">1 / 7</text><text class="cap" x="96" y="536">The shop adds orders 1 to 6. Each group will get all of them.</text></g>
+  <g opacity="1"><animate attributeName="opacity" dur="31.5s" repeatCount="indefinite" values="0;0;1;1;0;0" keyTimes="0;0.1524;0.1619;0.2857;0.2952;1"/><text class="sub" x="48" y="535">2 / 7</text><text class="cap" x="96" y="536">In shipping, A gets 1–3 and B gets 4–6. In billing, C gets 1–3.</text></g>
+  <g opacity="0"><animate attributeName="opacity" dur="31.5s" repeatCount="indefinite" values="0;0;1;1;0;0" keyTimes="0;0.2952;0.3048;0.4286;0.4381;1"/><text class="sub" x="48" y="535">3 / 7</text><text class="cap" x="96" y="536">B acks 4–6. The position of shipping stays at 0, because 1–3 are not acked yet.</text></g>
+  <g opacity="0"><animate attributeName="opacity" dur="31.5s" repeatCount="indefinite" values="0;0;1;1;0;0" keyTimes="0;0.4381;0.4476;0.5714;0.581;1"/><text class="sub" x="48" y="535">4 / 7</text><text class="cap" x="96" y="536">A crashes. Its stream ends, and 1–3 go back to the group.</text></g>
+  <g opacity="0"><animate attributeName="opacity" dur="31.5s" repeatCount="indefinite" values="0;0;1;1;0;0" keyTimes="0;0.581;0.5905;0.7143;0.7238;1"/><text class="sub" x="48" y="535">5 / 7</text><text class="cap" x="96" y="536">B gets 1–3. If A had shipped one of them already, it is processed twice.</text></g>
+  <g opacity="0"><animate attributeName="opacity" dur="31.5s" repeatCount="indefinite" values="0;0;1;1;0;0" keyTimes="0;0.7238;0.7333;0.8571;0.8667;1"/><text class="sub" x="48" y="535">6 / 7</text><text class="cap" x="96" y="536">B acks 1–3. The position of shipping jumps to 6. No order was lost.</text></g>
+  <g opacity="0"><animate attributeName="opacity" dur="31.5s" repeatCount="indefinite" values="0;0;1;1" keyTimes="0;0.8667;0.8762;1"/><text class="sub" x="48" y="535">7 / 7</text><text class="cap" x="96" y="536">A record is added to logs. No consumer of orders gets it.</text></g>
+</svg>
