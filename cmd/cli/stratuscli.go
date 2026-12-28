@@ -153,6 +153,13 @@ func runOnlyCommands(ctx context.Context, globalFlags *pflag.FlagSet, client *st
 
 	rootCmd.AddCommand(addFile)
 
+	groupCmd, err := commands.NewGroup(client)
+	if err != nil {
+		return fmt.Errorf("failed to create group command: %w", err)
+	}
+
+	rootCmd.AddCommand(groupCmd, commands.NewTopics(client))
+
 	if err := rootCmd.ExecuteContext(ctx); err != nil {
 		return fmt.Errorf("failed to execute command: %w", err)
 	}

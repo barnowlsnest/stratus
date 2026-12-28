@@ -1,6 +1,7 @@
 package commands
 
 import (
+	"context"
 	"fmt"
 	"reflect"
 	"strconv"
@@ -69,6 +70,27 @@ func bindOptions[T any](cmd *cobra.Command, opts *T) (load func() error, err err
 	}, nil
 }
 
+// newCommand is a command without arguments that fills its options from the
+// flags and passes them to run.
+func newCommand[T any](use, short string, run func(ctx context.Context, opts *T) error) (*cobra.Command, error) {
+	cmd := &cobra.Command{Use: use, Short: short, Args: cobra.NoArgs}
+
+	opts := new(T)
+	load, err := bindOptions(cmd, opts)
+	if err != nil {
+		return nil, err
+	}
+	cmd.RunE = func(cmd *cobra.Command, _ []string) error {
+		if err := load(); err != nil {
+			return err
+		}
+
+		return run(cmd.Context(), opts)
+	}
+
+	return cmd, nil
+}
+
 // parseUint parses the value of an ID, key or count flag. These are strings in
 // the option structs because go-configlib has no uint64.
 func parseUint(name, value string) (uint64, error) {
@@ -78,6 +100,20 @@ func parseUint(name, value string) (uint64, error) {
 	}
 
 	return n, nil
+}
+
+// parseIDs parses the value of a flag that holds IDs separated by commas.
+func parseIDs(name, value string) ([]uint64, error) {
+	var ids []uint64
+	for part := range strings.SplitSeq(value, ",") {
+		id, err := parseUint(name, strings.TrimSpace(part))
+		if err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+
+	return ids, nil
 }
 
 // parseTime parses the value of a time flag (see options.ParseTime); an empty

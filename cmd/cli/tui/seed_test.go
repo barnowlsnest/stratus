@@ -22,7 +22,6 @@ import (
 	"github.com/barnowlsnest/stratus/internal/groups"
 	"github.com/barnowlsnest/stratus/internal/storage"
 	"github.com/barnowlsnest/stratus/internal/stream"
-	"github.com/barnowlsnest/stratus/internal/topics"
 	"github.com/barnowlsnest/stratus/pkg/stratusv1"
 )
 
@@ -93,7 +92,9 @@ func (s *SeedSuite) startServer(count int, maxRange uint64) *stratusv1.Client {
 	wg.Go(func() { _ = str.Start(context.Background()) })
 	s.Require().NoError(str.WaitForStart(context.Background(), callTimeout))
 
-	client := s.serve(server.New(oneTopic{str}))
+	set, err := groups.New(groups.WithDir(dir), groups.WithMaxGroups(4), groups.WithMaxUnacked(8), groups.WithRange(str.ReadableRange))
+	s.Require().NoError(err)
+	client := s.serve(server.New(oneTopic{str: str, groups: set}))
 
 	s.T().Cleanup(func() {
 		str.Stop(context.Background())
@@ -228,7 +229,8 @@ func (s *SeedSuite) TestSeedStopsPartway() {
 
 // oneTopic is a Topics where every topic is str.
 type oneTopic struct {
-	str server.Stream
+	str    server.Stream
+	groups *groups.Groups
 }
 
 func (t oneTopic) Get(string) (server.Stream, error) { return t.str, nil }
@@ -237,9 +239,9 @@ func (t oneTopic) GetOrCreate(context.Context, string, []*storage.Record) (serve
 	return t.str, nil
 }
 
-func (oneTopic) Groups(string) (*groups.Groups, error) { return nil, topics.ErrNotFound }
+func (t oneTopic) Groups(string) (*groups.Groups, error) { return t.groups, nil }
 
-func (oneTopic) Names() []string { return nil }
+func (oneTopic) Names() []string { return []string{"", "a\tb", ordersTopic} }
 
 func (oneTopic) StopCreating() {}
 
