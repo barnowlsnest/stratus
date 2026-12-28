@@ -28,6 +28,7 @@ import (
 	"github.com/barnowlsnest/stratus/cmd/app/health"
 	"github.com/barnowlsnest/stratus/cmd/app/server"
 	"github.com/barnowlsnest/stratus/internal/dedup"
+	"github.com/barnowlsnest/stratus/internal/groups"
 	"github.com/barnowlsnest/stratus/internal/storage"
 	"github.com/barnowlsnest/stratus/internal/stream"
 	"github.com/barnowlsnest/stratus/internal/topics"
@@ -320,9 +321,9 @@ func stopServing(a stopArgs) (forced bool) {
 	return forced
 }
 
-// stopGRPC ends the ReadOffset tails, then waits up to timeout for the other
-// open RPCs to finish before forcing a stop. It reports whether it forced one.
-// A forced stop cancels the RPCs left and waits for their handlers to return,
+// stopGRPC ends the ReadOffset tails and ReadGroup streams, then waits up to
+// timeout for the other open RPCs to finish before forcing a stop. It reports
+// whether it forced one. A forced stop cancels the RPCs left and waits for their handlers to return,
 // so the stream and WAL never close under one. That wait is bounded: every
 // handler returns once canceled, except for a WAL write or cut the writer has
 // already accepted, which runs to completion.
@@ -461,8 +462,8 @@ func newTopics(
 	)
 }
 
-// openTopic opens the WAL in dir and builds the stream over it. On an error it
-// leaves no WAL open.
+// openTopic opens the WAL in dir, builds the stream over it and loads the
+// topic's consumer groups. On an error it leaves no WAL open.
 func openTopic(ctx context.Context, dir string, appCfg *config.Config, appLogger *logger.Logger) (*topics.Topic, error) {
 	w, err := newWAL(dir, appCfg, appLogger)
 	if err != nil {
@@ -481,7 +482,13 @@ func openTopic(ctx context.Context, dir string, appCfg *config.Config, appLogger
 		return nil, err
 	}
 
-	return &topics.Topic{Stream: walStream, Close: w.Close}, nil
+	topicGroups, err := newGroups(dir, walStorage, walStream, appCfg)
+	if err != nil {
+		_ = w.Close()
+		return nil, err
+	}
+
+	return &topics.Topic{Stream: walStream, Groups: topicGroups, Close: w.Close}, nil
 }
 
 func newWAL(dir string, appCfg *config.Config, appLogger *logger.Logger) (*wal.WAL, error) {
@@ -529,6 +536,27 @@ func newStream(s *storage.Storage, appCfg *config.Config) (*stream.Stream, error
 		stream.WithSubscriberBuffer(appCfg.SubscriberBuffer),
 		stream.WithMaxReadBytes(appCfg.MaxReadBytes),
 	)
+}
+
+// newGroups loads the consumer groups kept in dir. They are checked against the
+// last ID in the WAL: the stream has not started, so it has none to read yet.
+func newGroups(dir string, s *storage.Storage, str *stream.Stream, appCfg *config.Config) (*groups.Groups, error) {
+	all, err := groups.New(
+		groups.WithDir(dir),
+		groups.WithMaxGroups(appCfg.MaxGroups),
+		groups.WithMaxUnacked(appCfg.MaxGroupUnacked),
+		groups.WithRange(str.ReadableRange),
+	)
+	if err != nil {
+		return nil, err
+	}
+
+	_, last := s.Range()
+	if err := all.Load(last); err != nil {
+		return nil, err
+	}
+
+	return all, nil
 }
 
 // startPprof serves the pprof handlers on cfg.PprofAddr and returns the server,

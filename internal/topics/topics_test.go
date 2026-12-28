@@ -232,13 +232,14 @@ func (s *TopicsSuite) TestDuringCreation() {
 	var (
 		wg      sync.WaitGroup
 		created *stream.Stream
-		errs    [2]error
+		errs    [3]error
 	)
 	wg.Go(func() { created, errs[0] = f.GetOrCreate(context.Background(), orders, oneRecord()) })
 	<-opening
 
 	s.False(f.mu.TryRLock(), "a lookup must wait for the creation")
 	wg.Go(func() { _, errs[1] = f.Get(Default) })
+	wg.Go(func() { _, errs[2] = f.Groups(orders) })
 	f.StopCreating()
 	close(release)
 	wg.Wait()
@@ -401,7 +402,7 @@ func (s *TopicsSuite) TestCreateKeepsForeignDirectory() {
 }
 
 // A new topic whose stream does not start shuts the server down. Until then no
-// one gets its stream and no other topic is created.
+// one gets its stream or groups, and no other topic is created.
 func (s *TopicsSuite) TestStreamDoesNotStart() {
 	tests := []struct {
 		name     string
@@ -430,6 +431,8 @@ func (s *TopicsSuite) TestStreamDoesNotStart() {
 			s.ErrorIs(f.failures()[0], tc.expected)
 
 			_, err = f.Get(orders)
+			s.ErrorIs(err, ErrStopping)
+			_, err = f.Groups(orders)
 			s.ErrorIs(err, ErrStopping)
 			_, err = f.GetOrCreate(context.Background(), "other", oneRecord())
 			s.ErrorIs(err, ErrStopping)

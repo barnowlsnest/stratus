@@ -45,6 +45,18 @@ func (s *TopicSuite) topicOf(str grpc.ServerStream) string {
 		req = &pb.DeleteRequest{}
 	case pb.StreamService_FindByTime_FullMethodName:
 		req = &pb.FindByTimeRequest{}
+	case pb.StreamService_ReadGroup_FullMethodName:
+		req = &pb.ReadGroupRequest{}
+	case pb.StreamService_AckGroup_FullMethodName:
+		req = &pb.AckGroupRequest{}
+	case pb.StreamService_NackGroup_FullMethodName:
+		req = &pb.NackGroupRequest{}
+	case pb.StreamService_ListGroups_FullMethodName:
+		req = &pb.ListGroupsRequest{}
+	case pb.StreamService_SetGroupPosition_FullMethodName:
+		req = &pb.SetGroupPositionRequest{}
+	case pb.StreamService_DeleteGroup_FullMethodName:
+		req = &pb.DeleteGroupRequest{}
 	case pb.StreamService_GetStreamInfo_FullMethodName:
 		req = &pb.GetStreamInfoRequest{}
 	default:
@@ -74,6 +86,12 @@ func (s *TopicSuite) TestTopicFlag() {
 		{name: "find", make: NewFind, args: []string{"--start-time", "2026-01-02T09:00:00Z"}},
 		{name: "delete", make: NewDelete, args: []string{"-e", "1"}},
 		{name: "offset", make: NewOffset, args: []string{"-s", "1", "-m", "2"}},
+		{name: "group read", make: NewGroup, args: []string{"read", "-g", "g", "-m", "1", "--ack-timeout", "1s"}},
+		{name: "group ack", make: NewGroup, args: []string{"ack", "-g", "g", "-i", "1"}},
+		{name: "group nack", make: NewGroup, args: []string{"nack", "-g", "g", "-i", "1"}},
+		{name: "group list", make: NewGroup, args: []string{"list"}},
+		{name: "group set", make: NewGroup, args: []string{"set", "-g", "g", "-n", "1"}},
+		{name: "group delete", make: NewGroup, args: []string{"delete", "-g", "g"}},
 	}
 
 	// The server answers every call with the topic it got, as an error.

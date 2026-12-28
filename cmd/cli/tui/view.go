@@ -14,7 +14,16 @@ const (
 	helpArrows = "↑↓"
 	helpFocus  = "focus"
 	helpQuit   = "quit"
+	helpSelect = "select"
+	helpRun    = "run"
 	helpLive   = "live stream"
+)
+
+// Texts used in more than one place.
+const (
+	awaitingInput = "awaiting input"
+	markOn        = "▶ "
+	markOff       = "  "
 )
 
 // pulseFrames animate the link indicator so the header shows the UI is live.
@@ -73,8 +82,24 @@ func (m *Model) header() string {
 }
 
 func (m *Model) streamPanel() string {
+	if m.form != nil && m.form.kind == cmdTopic {
+		return m.listPanel(m.topics.title(), m.topics.rows(&m.styles), m.topics.selected, false)
+	}
+
 	if m.found != nil {
 		return m.styles.panelBox(m.found.title(m.session.topic), m.streamWidthOuter(), m.bodyHeight(), m.zone == zoneStream, m.found.viewer.View())
+	}
+
+	if m.reading != nil {
+		selected := selectedRow(m.reading.selected, len(m.reading.held))
+
+		return m.listPanel(m.reading.title(m.session.topic), m.reading.rows(&m.styles), selected, m.zone == zoneStream)
+	}
+
+	if m.groups != nil {
+		selected := selectedRow(m.groups.selected, len(m.groups.infos))
+
+		return m.listPanel(m.groups.title(m.session.topic), m.groups.rows(&m.styles), selected, m.zone == zoneStream)
 	}
 
 	mode := "PAUSED"
@@ -85,6 +110,33 @@ func (m *Model) streamPanel() string {
 	title := fmt.Sprintf("%s ▏ %s ▏ rx %s ▏ %.1f rec/s", withTopic("STREAM", m.session.topic), mode, humanCount(m.received), m.flux)
 
 	return m.styles.panelBox(title, m.streamWidthOuter(), m.bodyHeight(), m.zone == zoneStream, m.viewer.View())
+}
+
+// selectedRow is no row while a list of count shows a message in place of rows.
+func selectedRow(selected, count int) int {
+	if count == 0 {
+		return -1
+	}
+
+	return selected
+}
+
+// listPanel shows rows in the left panel, scrolled so that the selected one is
+// in view.
+func (m *Model) listPanel(title string, rows []string, selected int, focused bool) string {
+	width, height := m.streamWidthOuter()-2, max(1, m.bodyHeight()-3)
+	first := max(0, min(selected-height/2, len(rows)-height))
+
+	shown := make([]string, 0, height)
+	for i := first; i < min(len(rows), first+height); i++ {
+		marker := markOff
+		if i == selected {
+			marker = markOn
+		}
+		shown = append(shown, m.styles.accent.Render(marker)+fit(rows[i], width-2))
+	}
+
+	return m.styles.panelBox(title, m.streamWidthOuter(), m.bodyHeight(), focused, strings.Join(shown, "\n"))
 }
 
 // title says how many records were found and whether there are more.
@@ -115,7 +167,7 @@ func (m *Model) sidePanel() string {
 	body := m.menuBody(inner, menuOuter-3)
 	if m.form != nil {
 		title, focused = "COMMANDS ▏ INPUT", true
-		body = m.form.view(&m.styles, inner-2)
+		body = m.form.view(&m.styles, inner-2, menuOuter-3)
 	}
 
 	return lipgloss.JoinVertical(lipgloss.Left, info, m.styles.panelBox(title, outer, menuOuter, focused, body))
@@ -167,9 +219,9 @@ func (m *Model) menuBody(width, height int) string {
 	rows := make([]string, 0, len(m.menu)*2+1)
 
 	for i, item := range m.menu {
-		style, marker := s.menuItem, "  "
+		style, marker := s.menuItem, markOff
 		if i == m.sel {
-			style, marker = s.menuOn, "▶ "
+			style, marker = s.menuOn, markOn
 		}
 
 		rows = append(rows,
@@ -212,11 +264,12 @@ func (m *Model) helpBar() string {
 
 	keys := [][2]string{
 		{keyTab, helpFocus},
-		{helpArrows, "select"},
-		{keyEnter, "run"},
+		{helpArrows, helpSelect},
+		{keyEnter, helpRun},
 		{"a/d/r", "append/delete/reconcile"},
 		{keyFind, "find"},
 		{keyTopic, "topic"},
+		{keyGroups, "groups"},
 		{keyFollow, "follow"},
 		{keyClear, "clear"},
 		{keyQuit, helpQuit},
@@ -233,11 +286,18 @@ func (m *Model) helpBar() string {
 		}
 	}
 
+	if m.groups != nil {
+		keys = m.groupKeys()
+	}
+
 	if m.form != nil {
 		keys = [][2]string{
 			{keyTab, "field"},
 			{keyEnter, "submit"},
 			{keyEscape, "abort"},
+		}
+		if m.form.kind == cmdTopic {
+			keys[0] = [2]string{helpArrows, "choose"}
 		}
 	}
 

@@ -110,6 +110,8 @@ func (fakeStream) Info() stream.Info { return stream.Info{FirstID: 1, LastID: 3}
 
 func (fakeStream) FirstID() uint64 { return 1 }
 
+func (fakeStream) MaxBatchRecords() uint64 { return 1 }
+
 func (fakeStream) Watch() (wake <-chan struct{}, stop func()) { return make(chan struct{}), func() {} }
 
 func (fakeStream) ReconcileCache(context.Context) error { return nil }

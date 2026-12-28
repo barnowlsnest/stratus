@@ -91,6 +91,9 @@ type (
 		// beforeCache, when set, runs in the cache-fill loop on every batch
 		// before it is cached. Only tests set it.
 		beforeCache func([]*storage.Record)
+		// beforeRaise, when set, runs between reading the WAL's first ID and
+		// raising firstID to it. Only tests set it.
+		beforeRaise func()
 	}
 
 	// Range is the inclusive range of IDs from first to last. The range of an
@@ -430,8 +433,8 @@ func (s *Stream) Add(ctx context.Context, records []*storage.Record) (AddResult,
 // consecutive: the WAL follower ends with an error rather than skip one.
 func (s *Stream) cacheBatch(batch []*storage.Record) {
 	s.cache.PutRange(batch[0].ID, batch)
-	// Empty at Start (or after a full delete) leaves firstID at 0; the first
-	// cached record is the new stream start.
+	// Empty at Start leaves firstID at 0; the first cached record is the new
+	// stream start.
 	s.firstID.CompareAndSwap(0, batch[0].ID)
 	s.lastCached.Store(batch[len(batch)-1].ID)
 }
@@ -490,6 +493,13 @@ func (s *Stream) FirstID() uint64 {
 	return s.firstID.Load()
 }
 
+// ReadableRange is the first and last ID reads can return, both 0 until the
+// first record. Like FirstID it takes no lock. first may be past last for a
+// while, when records are deleted before they are in the cache.
+func (s *Stream) ReadableRange() (first, last uint64) {
+	return s.firstID.Load(), s.lastCached.Load()
+}
+
 func (s *Stream) Info() Info {
 	first, last := s.storage.Range()
 	stored := Range{first: first, last: last}
@@ -538,6 +548,11 @@ func (s *Stream) GetBatch(ctx context.Context, fromID, toID uint64, dst []*stora
 	}
 
 	return s.getRange(ctx, Range{first: first, last: last}, dst, &readBudget{limit: s.maxReadBytes})
+}
+
+// MaxBatchRecords is the most records one GetBatch returns.
+func (s *Stream) MaxBatchRecords() uint64 {
+	return s.storage.MaxBatchRecords()
 }
 
 // FindByTime returns the first page of the records written from start to end,
@@ -639,11 +654,19 @@ func growRecords(dst []*storage.Record, n uint64) []*storage.Record {
 func (s *Stream) Del(ctx context.Context, upTo uint64) (DelResult, error) {
 	oldFirst, oldLast := s.storage.Range()
 	if err := s.storage.Del(ctx, upTo); err != nil {
+		// Some records may be gone already: the WAL removes whole files first,
+		// then trims one, and ctx may end in between.
+		if newFirst, _ := s.storage.Range(); newFirst > oldFirst {
+			s.raiseFirstID(newFirst)
+			s.cache.DeleteRange(oldFirst, newFirst-1)
+			s.notify()
+		}
+
 		return DelResult{}, err
 	}
 
 	newFirst, _ := s.storage.Range()
-	s.firstID.Store(newFirst)
+	s.raiseFirstID(newFirst)
 	evictBelow := newFirst
 	if newFirst == 0 {
 		evictBelow = oldLast + 1
@@ -677,9 +700,24 @@ func (s *Stream) ReconcileCache(ctx context.Context) error {
 
 	s.cache.Clear()
 	first, last := s.storage.Range()
-	s.firstID.Store(first)
+	s.raiseFirstID(first)
 
 	return s.fetchAndCacheRecords(ctx, first, last)
+}
+
+// raiseFirstID moves firstID up to first, the WAL's first ID read just before.
+// It never moves it down: a Del running at the same time may have moved it
+// further, and reads would then ask for records that are gone.
+func (s *Stream) raiseFirstID(first uint64) {
+	if s.beforeRaise != nil {
+		s.beforeRaise()
+	}
+
+	for current := s.firstID.Load(); current < first; current = s.firstID.Load() {
+		if s.firstID.CompareAndSwap(current, first) {
+			return
+		}
+	}
 }
 
 // readRange reads the records of ids from the WAL in one pass and appends each

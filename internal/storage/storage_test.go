@@ -140,6 +140,7 @@ func (s *StorageSuite) TestClampBatch() {
 	}
 
 	st := s.newStorage(10, storage.WithMaxReadBatchSize(4))
+	s.Equal(uint64(4), st.MaxBatchRecords())
 	for _, tc := range tests {
 		s.Run(tc.name, func() {
 			last := min(uint64(10), tc.ceiling)

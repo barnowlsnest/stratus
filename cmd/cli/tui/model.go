@@ -46,6 +46,7 @@ const (
 	keyFind      = "/"
 	keyNextPage  = "n"
 	keyTopic     = "t"
+	keyGroups    = "g"
 )
 
 type zone int
@@ -106,6 +107,13 @@ type Model struct {
 
 	// found is the open search, nil while the live stream is shown.
 	found *results
+
+	// groups is the open list of consumer groups, and reading the group read on
+	// top of it. Both are nil while the live stream is shown.
+	groups  *groupList
+	reading *groupRead
+	// topics is what the topic form offers to choose from.
+	topics topicList
 
 	info      stratusv1.StreamInfo
 	online    bool
@@ -168,6 +176,7 @@ func (m *Model) switchTopic(topic string) tea.Cmd {
 	m.openSession(topic)
 
 	m.lines, m.found, m.tail = nil, nil, nil
+	m.closeGroups()
 	m.viewer.SetContentLines(nil)
 	m.refollow()
 	m.info, m.updatedAt = stratusv1.StreamInfo{}, time.Time{}
@@ -221,16 +230,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, cmd
 
 	case tea.MouseWheelMsg:
-		if m.found != nil {
-			return m, m.found.scroll(msg)
-		}
-
-		if msg.Button == tea.MouseWheelUp {
-			m.follow = false
-		}
-
-		viewer, cmd := m.viewer.Update(msg)
-		m.viewer = viewer
+		cmd := m.handleWheel(msg)
 
 		return m, cmd
 
@@ -239,7 +239,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.window = 0
 		m.pulse++
 
-		return m, tea.Batch(m.fetchInfo(), tickCmd())
+		return m, tea.Batch(m.fetchInfo(), m.fetchGroups(), tickCmd())
 
 	case sessionMsg:
 		cmd := m.handleSession(msg)
@@ -287,7 +287,29 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 
-	return m, nil
+	cmd := m.handleGroupMsg(msg)
+
+	return m, cmd
+}
+
+func (m *Model) handleWheel(msg tea.MouseWheelMsg) tea.Cmd {
+	if m.found != nil {
+		return m.found.scroll(msg)
+	}
+	if m.groups != nil {
+		m.wheelGroups(msg)
+
+		return nil
+	}
+
+	if msg.Button == tea.MouseWheelUp {
+		m.follow = false
+	}
+
+	viewer, cmd := m.viewer.Update(msg)
+	m.viewer = viewer
+
+	return cmd
 }
 
 func (m *Model) handleAdd(msg addMsg) tea.Cmd {
@@ -330,6 +352,7 @@ func (m *Model) handleReconcile(msg reconcileMsg) tea.Cmd {
 func (m *Model) find(start, end time.Time) tea.Cmd {
 	m.found = &results{start: start, end: end, loading: true, viewer: viewport.New()}
 	m.resizeViewer(&m.found.viewer)
+	m.closeGroups()
 	m.zone = zoneStream
 	m.status = status{text: "searching…", level: statusBusy}
 
@@ -486,16 +509,8 @@ func (m *Model) handleKey(msg tea.KeyPressMsg) tea.Cmd {
 		return m.handleFormKey(msg, key)
 	}
 
-	if m.found != nil {
-		switch key {
-		case keyEscape:
-			m.found = nil
-			m.status = status{text: helpLive, level: statusIdle}
-
-			return nil
-		case keyNextPage:
-			return m.nextPage()
-		}
+	if cmd, ok := m.handleScreenKey(key); ok {
+		return cmd
 	}
 
 	for _, item := range m.menu {
@@ -538,6 +553,11 @@ func (m *Model) handleKey(msg tea.KeyPressMsg) tea.Cmd {
 		return m.found.scroll(msg)
 	}
 
+	// The keys left would scroll the live stream behind the groups.
+	if m.groups != nil {
+		return nil
+	}
+
 	if key == keyEnd || key == keyBottom {
 		m.refollow()
 
@@ -550,6 +570,28 @@ func (m *Model) handleKey(msg tea.KeyPressMsg) tea.Cmd {
 	m.viewer = viewer
 
 	return cmd
+}
+
+// handleScreenKey handles a key of the search or group screen shown in place of
+// the live stream; ok is false for one that is not its own.
+func (m *Model) handleScreenKey(key string) (cmd tea.Cmd, ok bool) {
+	if m.groups != nil {
+		return m.handleGroupsKey(key)
+	}
+
+	if m.found != nil {
+		switch key {
+		case keyEscape:
+			m.found = nil
+			m.status = status{text: helpLive, level: statusIdle}
+
+			return nil, true
+		case keyNextPage:
+			return m.nextPage(), true
+		}
+	}
+
+	return nil, false
 }
 
 func (m *Model) handleMenuKey(key string) tea.Cmd {
@@ -566,6 +608,10 @@ func (m *Model) handleMenuKey(key string) tea.Cmd {
 }
 
 func (m *Model) handleFormKey(msg tea.KeyPressMsg, key string) tea.Cmd {
+	if m.form.kind == cmdTopic && m.chooseTopic(key) {
+		return nil
+	}
+
 	switch key {
 	case keyEscape, keyInterrupt:
 		m.form = nil
@@ -582,7 +628,10 @@ func (m *Model) handleFormKey(msg tea.KeyPressMsg, key string) tea.Cmd {
 		return m.submit()
 	}
 
-	return m.form.update(msg)
+	cmd := m.form.update(msg)
+	m.topics.typed(m.form)
+
+	return cmd
 }
 
 // launch runs a command outright, or opens the form collecting its arguments.
@@ -601,16 +650,29 @@ func (m *Model) launch(kind commandKind) tea.Cmd {
 		return m.send(reconcileCmd(m.ctx(), m.client, m.session.topic))
 	}
 
-	m.form = newForm(kind, &m.styles, m.formWidth())
-	if kind != cmdTopic {
-		m.form.title = withTopic(m.form.title, m.session.topic)
+	if kind == cmdGroups {
+		return m.openGroups()
 	}
-	m.status = status{text: "awaiting input", level: statusIdle}
+
+	m.form = newForm(kind, &m.styles, m.formWidth())
+	m.status = status{text: awaitingInput, level: statusIdle}
+	if kind == cmdTopic {
+		m.topics = topicList{selected: -1}
+
+		return listTopicsCmd(m.ctx(), m.client)
+	}
+	m.form.title = withTopic(m.form.title, m.session.topic)
 
 	return nil
 }
 
 func (m *Model) submit() tea.Cmd {
+	if name, ok := m.topics.chosen(); ok && m.form.kind == cmdTopic {
+		m.form = nil
+
+		return m.switchTopic(name)
+	}
+
 	values, err := m.form.values()
 	if err != nil {
 		m.status = status{text: err.Error(), level: statusFail}
@@ -618,10 +680,10 @@ func (m *Model) submit() tea.Cmd {
 		return nil
 	}
 
-	kind := m.form.kind
+	sent := m.form
 	m.form = nil
 
-	switch kind {
+	switch sent.kind {
 	case cmdAppend:
 		key, _ := strconv.ParseUint(values[0], 10, 64)
 		m.status = status{text: "appending…", level: statusBusy}
@@ -641,10 +703,9 @@ func (m *Model) submit() tea.Cmd {
 		return m.find(start, end)
 	case cmdTopic:
 		return m.switchTopic(values[0])
-	case cmdReconcile:
+	default:
+		return m.submitGroup(sent, values)
 	}
-
-	return nil
 }
 
 // append adds a rendered row to the scrollback, trimming the oldest rows.

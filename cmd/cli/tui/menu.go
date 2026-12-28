@@ -11,6 +11,7 @@ import (
 	"charm.land/lipgloss/v2"
 
 	"github.com/barnowlsnest/stratus/cmd/cli/options"
+	"github.com/barnowlsnest/stratus/pkg/stratusv1"
 )
 
 type commandKind int
@@ -21,10 +22,20 @@ const (
 	cmdReconcile
 	cmdFind
 	cmdTopic
+	cmdGroups
+	// The commands below are not in the menu but in the group screens.
+	cmdNewGroup
+	cmdReadGroup
+	cmdNack
+	cmdMoveGroup
+	cmdDeleteGroup
 )
 
-// maxTopicBytes is the longest topic name the server takes.
-const maxTopicBytes = 127
+// maxTopicBytes and maxGroupBytes are the longest names the server takes.
+const (
+	maxTopicBytes = 127
+	maxGroupBytes = 127
+)
 
 // Command labels, shared by the menu and the form header.
 const (
@@ -33,6 +44,7 @@ const (
 	labelReconcile = "RECONCILE"
 	labelFind      = "FIND"
 	labelTopic     = "TOPIC"
+	labelGroups    = "GROUPS"
 )
 
 type menuItem struct {
@@ -49,6 +61,7 @@ func newMenu() []menuItem {
 		{kind: cmdReconcile, key: "r", label: labelReconcile, hint: "rebuild the in-memory cache"},
 		{kind: cmdFind, key: keyFind, label: labelFind, hint: "read records by write time"},
 		{kind: cmdTopic, key: keyTopic, label: labelTopic, hint: "switch to another topic"},
+		{kind: cmdGroups, key: keyGroups, label: labelGroups, hint: "consumer groups of the topic"},
 	}
 }
 
@@ -58,8 +71,12 @@ type field struct {
 	numeric     bool
 	// isTime makes the form refuse what options.ParseTime does, and optional
 	// lets the field stay empty.
-	isTime   bool
-	optional bool
+	isTime bool
+	// isDuration makes the form refuse what time.ParseDuration does, and isYes
+	// anything but yes.
+	isDuration bool
+	isYes      bool
+	optional   bool
 	// maxBytes is the longest value the form takes; 0 has no limit.
 	maxBytes int
 	input    textinput.Model
@@ -71,6 +88,10 @@ type form struct {
 	title   string
 	fields  []field
 	focused int
+	// group and records are what a form of a group screen acts on, fixed when it
+	// opens: the screen keeps changing behind it.
+	group   string
+	records []stratusv1.OutputRecord
 }
 
 func newForm(kind commandKind, s *styles, width int) *form {
@@ -109,8 +130,10 @@ func newForm(kind commandKind, s *styles, width int) *form {
 			title:  labelTopic,
 			fields: []field{{label: labelTopic, placeholder: "empty: default stream", maxBytes: maxTopicBytes, optional: true}},
 		}
-	case cmdReconcile:
+	case cmdReconcile, cmdGroups:
 		return nil
+	default:
+		f = groupForm(kind)
 	}
 
 	inputStyles := textinput.DefaultDarkStyles()
@@ -186,13 +209,25 @@ func (f *form) values() (values []string, err error) {
 			}
 		}
 
+		if f.fields[i].isDuration {
+			if _, err = time.ParseDuration(value); err != nil {
+				return nil, fmt.Errorf("%s must be a duration such as 30s", strings.ToLower(f.fields[i].label))
+			}
+		}
+
+		if f.fields[i].isYes && value != answerYes {
+			return nil, fmt.Errorf("type %s to confirm", answerYes)
+		}
+
 		values = append(values, value)
 	}
 
 	return values, nil
 }
 
-func (f *form) view(s *styles, width int) string {
+// view shows the form in height rows, those around the focused field when not
+// all fit.
+func (f *form) view(s *styles, width, height int) string {
 	rows := make([]string, 0, len(f.fields)*3+2)
 	rows = append(rows, s.formLabel.Render("┤ "+f.title+" ├"), "")
 
@@ -210,6 +245,16 @@ func (f *form) view(s *styles, width int) string {
 	}
 
 	rows = append(rows, s.formHint.Render(fit("enter run · tab field · esc abort", width)))
+
+	if len(rows) > height {
+		// A field takes three rows, below the title and an empty one.
+		first := 2 + 3*f.focused
+		if height > 2 {
+			first--
+		}
+		first = max(0, min(first, len(rows)-height))
+		rows = rows[first:min(len(rows), first+height)]
+	}
 
 	return lipgloss.JoinVertical(lipgloss.Left, rows...)
 }

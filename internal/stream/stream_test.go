@@ -448,6 +448,43 @@ func (s *StreamSuite) TestFirstIDFromEmptyStart() {
 	s.Equal(uint64(3), str.stream.FirstID())
 }
 
+// The readable range ends at the last record in the cache, not in the WAL: one
+// written after the stream stopped is never read.
+func (s *StreamSuite) TestReadableRange() {
+	ctx := context.Background()
+	str := s.start(0)
+	expect := func(expected [2]uint64) {
+		first, last := str.stream.ReadableRange()
+		s.Equal(expected, [2]uint64{first, last})
+	}
+	expect([2]uint64{0, 0})
+
+	_, err := str.stream.Add(ctx, s.newRecords(3))
+	s.Require().NoError(err)
+	expect([2]uint64{1, 3})
+
+	_, err = str.stream.Del(ctx, 2)
+	s.Require().NoError(err)
+	expect([2]uint64{2, 3})
+
+	str.stream.Stop(ctx)
+	_, err = str.stream.Add(ctx, s.newRecords(1))
+	s.Require().NoError(err)
+	_, inWAL := str.storage.Range()
+	s.Equal(uint64(4), inWAL)
+	expect([2]uint64{2, 3})
+}
+
+// MaxBatchRecords is the limit GetBatch keeps to.
+func (s *StreamSuite) TestMaxBatchRecords() {
+	str := s.startWith(startConfig{preload: s.newRecords(5), capacity: 16, buffer: 1, maxReadBatch: 3})
+	s.Equal(uint64(3), str.stream.MaxBatchRecords())
+
+	records, err := str.stream.GetBatch(context.Background(), 1, 5, nil)
+	s.Require().NoError(err)
+	s.Len(records, 3)
+}
+
 // An empty stream has the range 0-0, which holds no records: Info counts none
 // and ReconcileCache has nothing to load.
 func (s *StreamSuite) TestInfoAndReconcileBySize() {

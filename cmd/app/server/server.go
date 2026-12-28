@@ -16,12 +16,13 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	stratusv1 "github.com/barnowlsnest/stratus/api/grpc/stratus/v1"
+	"github.com/barnowlsnest/stratus/internal/groups"
 	"github.com/barnowlsnest/stratus/internal/storage"
 	"github.com/barnowlsnest/stratus/internal/stream"
 	"github.com/barnowlsnest/stratus/internal/topics"
 )
 
-// ErrShuttingDown ends ReadOffset tails once Shutdown is called.
+// ErrShuttingDown ends ReadOffset tails and ReadGroup streams once Shutdown is called.
 var ErrShuttingDown = errors.New("server: shutting down")
 
 // errBadTimeToken refuses a FindByTime token that cannot be decoded, was made
@@ -33,13 +34,14 @@ var (
 	readOffsetMaxTimeout = 24 * time.Hour
 
 	// outputRecordsPool reuses the block+pointer pair built for each ReadOffset
-	// Send. Fanout heap profiles showed toOutputRecords at ~37% of alloc_space.
+	// and ReadGroup Send. Fanout heap profiles showed toOutputRecords at ~37% of alloc_space.
 	outputRecordsPool = sync.Pool{New: func() any { return &outputRecordsBuf{} }}
 )
 
-// maxReusedRecords is the largest read slice a ReadOffset tail keeps for its
-// next read. A tail catching up on a long backlog drops its slice instead, so
-// it does not hold that much memory for the rest of the stream.
+// maxReusedRecords is the largest read slice a ReadOffset tail or a
+// ReadGroup stream keeps for its next read. A tail catching up on a long backlog
+// drops its slice instead, so it does not hold that much memory for the rest of
+// the stream.
 const maxReusedRecords = 4096
 
 // maxPooledOutputRecords drops oversized pooled buffers so a catch-up burst
@@ -60,17 +62,23 @@ type (
 		NextByTime(ctx context.Context, nextID, endID uint64) (stream.TimePage, error)
 		Del(ctx context.Context, upTo uint64) (stream.DelResult, error)
 		Info() stream.Info
+		// MaxBatchRecords is the most records GetBatch returns.
+		MaxBatchRecords() uint64
 		FirstID() uint64
 		Watch() (wake <-chan struct{}, stop func())
 		ReconcileCache(ctx context.Context) error
 	}
 
-	// Topics finds the stream of a topic.
+	// Topics finds the stream and the consumer groups of a topic.
 	Topics interface {
 		// Get returns topics.ErrNotFound for an unknown topic.
 		Get(name string) (Stream, error)
 		// GetOrCreate is Get for an Add of records: it creates an unknown topic.
 		GetOrCreate(ctx context.Context, name string, records []*storage.Record) (Stream, error)
+		// Groups returns topics.ErrNotFound for an unknown topic.
+		Groups(name string) (*groups.Groups, error)
+		// Names is the name of every topic, sorted.
+		Names() []string
 		// StopCreating makes GetOrCreate fail for an unknown topic. It must not block.
 		StopCreating()
 	}
@@ -78,7 +86,8 @@ type (
 	Server struct {
 		stratusv1.UnsafeStreamServiceServer
 		topics Topics
-		// shutdown is closed by Shutdown; ReadOffset tails watch it.
+		// shutdown is closed by Shutdown; ReadOffset tails and ReadGroup
+		// streams watch it.
 		shutdown     chan struct{}
 		shutdownOnce sync.Once
 	}
@@ -91,11 +100,13 @@ func New(t Topics) *Server {
 	}
 }
 
-// Shutdown ends every open ReadOffset tail, and every one opened after it, with
-// ErrShuttingDown, and an Add can no longer create a topic. Other unary RPCs are
-// not affected. Calling it again does nothing.
-// Call it before GracefulStop: a tail otherwise runs until its own timeout,
-// which can be 24h, and GracefulStop waits for it.
+// Shutdown ends every open ReadOffset tail and ReadGroup stream, and every one
+// opened after it, with ErrShuttingDown, and an Add can no longer create a
+// topic. Other unary RPCs are not affected. Calling it again does nothing.
+// Call it before GracefulStop, which waits for the streams: a tail otherwise runs
+// until its own timeout, which can be 24h, and a ReadGroup stream has none.
+// GracefulStop lets unary RPCs in progress finish and refuses new ones, acks
+// too, so what a consumer has not acked by then is delivered again.
 func (s *Server) Shutdown() {
 	s.shutdownOnce.Do(func() {
 		s.topics.StopCreating()
@@ -408,8 +419,9 @@ func toTimedRecords(in []*storage.TimedRecord) []*stratusv1.TimedRecord {
 	return out
 }
 
-// borrowOutputRecords is the pooled form for ReadOffset. release must run after
-// Send returns: Send marshals before it returns, so the buffer is then free.
+// borrowOutputRecords is the pooled form for ReadOffset and ReadGroup. release
+// must run after Send returns: Send marshals before it returns, so the buffer is
+// then free.
 func borrowOutputRecords(in []*storage.Record) (out []*stratusv1.OutputRecord, release func()) {
 	buf := outputRecordsPool.Get().(*outputRecordsBuf)
 	n := len(in)
@@ -547,7 +559,8 @@ func withTimeout(ctx context.Context, d *durationpb.Duration) (context.Context, 
 
 func toStatus(err error) error {
 	switch {
-	case errors.Is(err, storage.ErrOutOfBounds):
+	case errors.Is(err, storage.ErrOutOfBounds),
+		errors.Is(err, groups.ErrOutOfRange):
 		return status.Error(codes.OutOfRange, err.Error())
 	case errors.Is(err, storage.ErrTooLongRangeToRead),
 		errors.Is(err, storage.ErrZeroRangeBound),
@@ -555,13 +568,25 @@ func toStatus(err error) error {
 		errors.Is(err, storage.ErrNilRecord),
 		errors.Is(err, storage.ErrEmptyDedupKey),
 		errors.Is(err, topics.ErrNameTooLong),
-		errors.Is(err, wal.ErrRecordTooLarge):
+		errors.Is(err, wal.ErrRecordTooLarge),
+		errors.Is(err, groups.ErrBadName),
+		errors.Is(err, groups.ErrBadMember),
+		errors.Is(err, groups.ErrNoIDs),
+		errors.Is(err, groups.ErrBadDelay):
 		return status.Error(codes.InvalidArgument, err.Error())
-	case errors.Is(err, topics.ErrNotFound):
+	case errors.Is(err, topics.ErrNotFound),
+		errors.Is(err, groups.ErrNotFound):
 		return status.Error(codes.NotFound, err.Error())
-	case errors.Is(err, topics.ErrLimit):
+	case errors.Is(err, topics.ErrLimit),
+		errors.Is(err, groups.ErrLimit),
+		errors.Is(err, groups.ErrTooManyUnacked):
 		return status.Error(codes.ResourceExhausted, err.Error())
-	case errors.Is(err, topics.ErrStopping):
+	case errors.Is(err, groups.ErrAckTimeout):
+		return status.Error(codes.Aborted, err.Error())
+	case errors.Is(err, groups.ErrHasMembers):
+		return status.Error(codes.FailedPrecondition, err.Error())
+	case errors.Is(err, topics.ErrStopping),
+		errors.Is(err, groups.ErrStopped):
 		return status.Error(codes.Unavailable, ErrShuttingDown.Error())
 	case errors.Is(err, stream.ErrAllSkipped):
 		return status.Error(codes.AlreadyExists, err.Error())

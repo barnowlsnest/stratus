@@ -16,6 +16,24 @@ service StreamService {
   rpc ReadOffset(ReadOffsetRequest) returns (stream ReadResponse);
   // FindByTime returns the records written in a time range, one page per call.
   rpc FindByTime(FindByTimeRequest) returns (FindByTimeResponse);
+  // ListTopics returns the names of all topics.
+  rpc ListTopics(ListTopicsRequest) returns (ListTopicsResponse);
+  // ReadGroup joins a consumer group and streams records to its new member until
+  // the call ends. Each record goes to one member, which acks it with AckGroup.
+  // What it has not acked when its stream ends goes to other members, so a record
+  // may be delivered more than once.
+  rpc ReadGroup(ReadGroupRequest) returns (stream ReadResponse);
+  // AckGroup marks records as processed, all of them or none, and returns once
+  // that is stored.
+  rpc AckGroup(AckGroupRequest) returns (AckGroupResponse);
+  // NackGroup gives records back to the group, to be delivered again.
+  rpc NackGroup(NackGroupRequest) returns (NackGroupResponse);
+  // ListGroups describes the consumer groups of a topic.
+  rpc ListGroups(ListGroupsRequest) returns (ListGroupsResponse);
+  // SetGroupPosition moves a group that has no members.
+  rpc SetGroupPosition(SetGroupPositionRequest) returns (SetGroupPositionResponse);
+  // DeleteGroup deletes a group that has no members.
+  rpc DeleteGroup(DeleteGroupRequest) returns (DeleteGroupResponse);
 }
 
 message GetStreamInfoRequest {
@@ -131,3 +149,96 @@ message DeleteResponse {
     Range deleted_records = 1;
     Range stream_records = 2;
 }
+
+message ListTopicsRequest {}
+
+message ListTopicsResponse {
+  // topics is sorted and includes the default topic, whose name is empty.
+  repeated string topics = 1;
+}
+
+message ReadGroupRequest {
+  // topic names the stream; empty is the default stream. An unknown one
+  // is refused, not created.
+  string topic = 1;
+  // group is 1 to 127 bytes. The first ReadGroup of a group creates it.
+  string group = 2;
+  // start_id is the first record a new group gets; 0 is the first in the
+  // topic. It is ignored when the group exists.
+  uint64 start_id = 3;
+  // max_unacked is the most records this member holds at once. Required.
+  uint64 max_unacked = 4;
+  // ack_timeout is how long this member may hold a record. After that its
+  // stream ends with ABORTED and all it holds goes to other members. Required.
+  google.protobuf.Duration ack_timeout = 5;
+}
+
+message AckGroupRequest {
+  // topic names the stream; empty is the default stream.
+  string topic = 1;
+  string group = 2;
+  repeated uint64 ids = 3;
+}
+
+message AckGroupResponse {}
+
+message NackGroupRequest {
+  // topic names the stream; empty is the default stream.
+  string topic = 1;
+  string group = 2;
+  repeated uint64 ids = 3;
+  // delay is how long to wait before the records are delivered again, at most
+  // 24h; unset is no delay. A server restart ends it.
+  google.protobuf.Duration delay = 4;
+}
+
+message NackGroupResponse {}
+
+message ListGroupsRequest {
+  // topic names the stream; empty is the default stream.
+  string topic = 1;
+}
+
+message ListGroupsResponse {
+  // groups is sorted by name.
+  repeated GroupInfo groups = 1;
+}
+
+message GroupInfo {
+  string name = 1;
+  // position is the last ID the group is done with: every record up to it is
+  // acked, removed, or before where the group was started or moved to.
+  uint64 position = 2;
+  // lag is how many records after position are not acked, held ones included.
+  uint64 lag = 3;
+  // held is how many records the members hold.
+  uint64 held = 4;
+  // delayed is how many records wait out the delay of a nack.
+  uint64 delayed = 5;
+  // acked_ahead is how many records beyond position are acked.
+  uint64 acked_ahead = 6;
+  uint64 members = 7;
+  // removed_records is how many records were removed from the topic before the
+  // group acked them.
+  uint64 removed_records = 8;
+}
+
+message SetGroupPositionRequest {
+  // topic names the stream; empty is the default stream.
+  string topic = 1;
+  string group = 2;
+  // next_id is the next record the group gets, from the first ID in the topic to
+  // the ID the next added record will have. Records the group acked from there
+  // on are delivered again.
+  uint64 next_id = 3;
+}
+
+message SetGroupPositionResponse {}
+
+message DeleteGroupRequest {
+  // topic names the stream; empty is the default stream.
+  string topic = 1;
+  string group = 2;
+}
+
+message DeleteGroupResponse {}

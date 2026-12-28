@@ -42,12 +42,13 @@ internal/topics  topic name -> its own stream; creation, startup scan, limit
 internal/stream  ring cache + WAL orchestration, live-tail fan-out (the `Stream` the server sees)
 internal/storage WAL wrapper: range validation/clamping, dedup on write, follower subscriptions
 internal/dedup   time-windowed dedup-key set
+internal/groups  consumer groups of one topic and their files
 ```
 
-`cmd/app/stratus.go` wires them bottom-up (`openTopic`: wal → storage+dedup → stream+ring, once per
+`cmd/app/stratus.go` wires them bottom-up (`openTopic`: wal → storage+dedup → stream+ring → groups, once per
 topic; then topics → grpc server) and runs in an errgroup: signal handling, one `stream.Start` per topic,
 and `grpc.Serve`. On a signal, `stopServing`
-calls `Server.Shutdown`, which ends every `ReadOffset` tail with `UNAVAILABLE` (`server.ErrShuttingDown`),
+calls `Server.Shutdown`, which ends every `ReadOffset` tail and `ReadGroup` stream with `UNAVAILABLE` (`server.ErrShuttingDown`),
 then `GracefulStop` for unary RPCs, forced to `Stop` after `shutdown_timeout` (default 30s), which still waits for handlers to return
 (each returns once canceled). Only then does
 it cancel `stream.Start`'s own context: an `Add` in progress waits for the cache loop to cache its records.
@@ -199,6 +200,25 @@ also uses (`firstWrittenSince`); the page token (`timeToken` in `cmd/app/server/
 the next and last ID, the times and the topic, so later pages do not search. `storage.ReadTimed` reads
 from the WAL, since cached records hold no write time, and returns `ErrOutOfBounds` rather than leave out a
 record deleted after the first page began. A page is bounded by `max_range_records` and `max_read_bytes`.
+
+Consumer groups: `groups.Groups` holds the groups of one topic. It knows the stream only as a function
+that returns the first and last ID (`Stream.ReadableRange`), and reads no records. A member is an open
+`ReadGroup`; `Member.Next` gives it a range of IDs and `groupReader` in `cmd/app/server/group.go` reads them.
+Each record goes to one member, the lowest free ID first, and is acked by ID. No goroutine runs in the
+background: `group.update` applies passed deadlines and removed records at the start of every operation whose
+result depends on them, and waiting members set a timer to the earliest deadline. Locks are taken in the order `Groups.mu`,
+`group.fileMu`, `group.mu`.
+
+- An ack returns once `groups/<hex of name>` in the topic's directory is synced; acks that wait for another's
+  write share the next one, and after a failed write the next ack writes again. Held records and nack delays are not stored.
+- Every call that changes a group (`Join`, `Ack`, `Nack`, `SetPosition`, `Delete`) checks its context once it holds
+  the locks: a cancelled one changes nothing. A change that has begun is finished, whatever the caller does.
+- `Groups.Load` fails startup on a damaged file, one that is no group's, or a position past the end of the WAL.
+- `ReadGroup` calls `Stream.Watch` before its first `Next`, so no record is missed, and gives back what one
+  message has no room for before it sends, as a send may block.
+- A `Delete` removes records from the WAL before the stream's first ID moves, so a read may come back short.
+  `groupReader.read` then waits to be woken and reads again, and after `ack_timeout` ends with `ABORTED`; it never
+  skips a record that is still there. `Stream.Del` wakes the tails also when it fails after removing some records.
 
 ## Conventions
 

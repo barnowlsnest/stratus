@@ -1015,6 +1015,762 @@ func (x *DeleteResponse) GetStreamRecords() *Range {
 	return nil
 }
 
+type ListTopicsRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListTopicsRequest) Reset() {
+	*x = ListTopicsRequest{}
+	mi := &file_stratus_v1_stratus_proto_msgTypes[18]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListTopicsRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListTopicsRequest) ProtoMessage() {}
+
+func (x *ListTopicsRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_stratus_v1_stratus_proto_msgTypes[18]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListTopicsRequest.ProtoReflect.Descriptor instead.
+func (*ListTopicsRequest) Descriptor() ([]byte, []int) {
+	return file_stratus_v1_stratus_proto_rawDescGZIP(), []int{18}
+}
+
+type ListTopicsResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// topics is sorted and includes the default topic, whose name is empty.
+	Topics        []string `protobuf:"bytes,1,rep,name=topics,proto3" json:"topics,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListTopicsResponse) Reset() {
+	*x = ListTopicsResponse{}
+	mi := &file_stratus_v1_stratus_proto_msgTypes[19]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListTopicsResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListTopicsResponse) ProtoMessage() {}
+
+func (x *ListTopicsResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_stratus_v1_stratus_proto_msgTypes[19]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListTopicsResponse.ProtoReflect.Descriptor instead.
+func (*ListTopicsResponse) Descriptor() ([]byte, []int) {
+	return file_stratus_v1_stratus_proto_rawDescGZIP(), []int{19}
+}
+
+func (x *ListTopicsResponse) GetTopics() []string {
+	if x != nil {
+		return x.Topics
+	}
+	return nil
+}
+
+type ReadGroupRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// topic names the stream; empty is the default stream. An unknown one
+	// is refused, not created.
+	Topic string `protobuf:"bytes,1,opt,name=topic,proto3" json:"topic,omitempty"`
+	// group is 1 to 127 bytes. The first ReadGroup of a group creates it.
+	Group string `protobuf:"bytes,2,opt,name=group,proto3" json:"group,omitempty"`
+	// start_id is the first record a new group gets; 0 is the first in the
+	// topic. It is ignored when the group exists.
+	StartId uint64 `protobuf:"varint,3,opt,name=start_id,json=startId,proto3" json:"start_id,omitempty"`
+	// max_unacked is the most records this member holds at once. Required.
+	MaxUnacked uint64 `protobuf:"varint,4,opt,name=max_unacked,json=maxUnacked,proto3" json:"max_unacked,omitempty"`
+	// ack_timeout is how long this member may hold a record. After that its
+	// stream ends with ABORTED and all it holds goes to other members. Required.
+	AckTimeout    *durationpb.Duration `protobuf:"bytes,5,opt,name=ack_timeout,json=ackTimeout,proto3" json:"ack_timeout,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ReadGroupRequest) Reset() {
+	*x = ReadGroupRequest{}
+	mi := &file_stratus_v1_stratus_proto_msgTypes[20]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ReadGroupRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ReadGroupRequest) ProtoMessage() {}
+
+func (x *ReadGroupRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_stratus_v1_stratus_proto_msgTypes[20]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ReadGroupRequest.ProtoReflect.Descriptor instead.
+func (*ReadGroupRequest) Descriptor() ([]byte, []int) {
+	return file_stratus_v1_stratus_proto_rawDescGZIP(), []int{20}
+}
+
+func (x *ReadGroupRequest) GetTopic() string {
+	if x != nil {
+		return x.Topic
+	}
+	return ""
+}
+
+func (x *ReadGroupRequest) GetGroup() string {
+	if x != nil {
+		return x.Group
+	}
+	return ""
+}
+
+func (x *ReadGroupRequest) GetStartId() uint64 {
+	if x != nil {
+		return x.StartId
+	}
+	return 0
+}
+
+func (x *ReadGroupRequest) GetMaxUnacked() uint64 {
+	if x != nil {
+		return x.MaxUnacked
+	}
+	return 0
+}
+
+func (x *ReadGroupRequest) GetAckTimeout() *durationpb.Duration {
+	if x != nil {
+		return x.AckTimeout
+	}
+	return nil
+}
+
+type AckGroupRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// topic names the stream; empty is the default stream.
+	Topic         string   `protobuf:"bytes,1,opt,name=topic,proto3" json:"topic,omitempty"`
+	Group         string   `protobuf:"bytes,2,opt,name=group,proto3" json:"group,omitempty"`
+	Ids           []uint64 `protobuf:"varint,3,rep,packed,name=ids,proto3" json:"ids,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *AckGroupRequest) Reset() {
+	*x = AckGroupRequest{}
+	mi := &file_stratus_v1_stratus_proto_msgTypes[21]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *AckGroupRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*AckGroupRequest) ProtoMessage() {}
+
+func (x *AckGroupRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_stratus_v1_stratus_proto_msgTypes[21]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use AckGroupRequest.ProtoReflect.Descriptor instead.
+func (*AckGroupRequest) Descriptor() ([]byte, []int) {
+	return file_stratus_v1_stratus_proto_rawDescGZIP(), []int{21}
+}
+
+func (x *AckGroupRequest) GetTopic() string {
+	if x != nil {
+		return x.Topic
+	}
+	return ""
+}
+
+func (x *AckGroupRequest) GetGroup() string {
+	if x != nil {
+		return x.Group
+	}
+	return ""
+}
+
+func (x *AckGroupRequest) GetIds() []uint64 {
+	if x != nil {
+		return x.Ids
+	}
+	return nil
+}
+
+type AckGroupResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *AckGroupResponse) Reset() {
+	*x = AckGroupResponse{}
+	mi := &file_stratus_v1_stratus_proto_msgTypes[22]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *AckGroupResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*AckGroupResponse) ProtoMessage() {}
+
+func (x *AckGroupResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_stratus_v1_stratus_proto_msgTypes[22]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use AckGroupResponse.ProtoReflect.Descriptor instead.
+func (*AckGroupResponse) Descriptor() ([]byte, []int) {
+	return file_stratus_v1_stratus_proto_rawDescGZIP(), []int{22}
+}
+
+type NackGroupRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// topic names the stream; empty is the default stream.
+	Topic string   `protobuf:"bytes,1,opt,name=topic,proto3" json:"topic,omitempty"`
+	Group string   `protobuf:"bytes,2,opt,name=group,proto3" json:"group,omitempty"`
+	Ids   []uint64 `protobuf:"varint,3,rep,packed,name=ids,proto3" json:"ids,omitempty"`
+	// delay is how long to wait before the records are delivered again, at most
+	// 24h; unset is no delay. A server restart ends it.
+	Delay         *durationpb.Duration `protobuf:"bytes,4,opt,name=delay,proto3" json:"delay,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *NackGroupRequest) Reset() {
+	*x = NackGroupRequest{}
+	mi := &file_stratus_v1_stratus_proto_msgTypes[23]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *NackGroupRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*NackGroupRequest) ProtoMessage() {}
+
+func (x *NackGroupRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_stratus_v1_stratus_proto_msgTypes[23]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use NackGroupRequest.ProtoReflect.Descriptor instead.
+func (*NackGroupRequest) Descriptor() ([]byte, []int) {
+	return file_stratus_v1_stratus_proto_rawDescGZIP(), []int{23}
+}
+
+func (x *NackGroupRequest) GetTopic() string {
+	if x != nil {
+		return x.Topic
+	}
+	return ""
+}
+
+func (x *NackGroupRequest) GetGroup() string {
+	if x != nil {
+		return x.Group
+	}
+	return ""
+}
+
+func (x *NackGroupRequest) GetIds() []uint64 {
+	if x != nil {
+		return x.Ids
+	}
+	return nil
+}
+
+func (x *NackGroupRequest) GetDelay() *durationpb.Duration {
+	if x != nil {
+		return x.Delay
+	}
+	return nil
+}
+
+type NackGroupResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *NackGroupResponse) Reset() {
+	*x = NackGroupResponse{}
+	mi := &file_stratus_v1_stratus_proto_msgTypes[24]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *NackGroupResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*NackGroupResponse) ProtoMessage() {}
+
+func (x *NackGroupResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_stratus_v1_stratus_proto_msgTypes[24]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use NackGroupResponse.ProtoReflect.Descriptor instead.
+func (*NackGroupResponse) Descriptor() ([]byte, []int) {
+	return file_stratus_v1_stratus_proto_rawDescGZIP(), []int{24}
+}
+
+type ListGroupsRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// topic names the stream; empty is the default stream.
+	Topic         string `protobuf:"bytes,1,opt,name=topic,proto3" json:"topic,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListGroupsRequest) Reset() {
+	*x = ListGroupsRequest{}
+	mi := &file_stratus_v1_stratus_proto_msgTypes[25]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListGroupsRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListGroupsRequest) ProtoMessage() {}
+
+func (x *ListGroupsRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_stratus_v1_stratus_proto_msgTypes[25]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListGroupsRequest.ProtoReflect.Descriptor instead.
+func (*ListGroupsRequest) Descriptor() ([]byte, []int) {
+	return file_stratus_v1_stratus_proto_rawDescGZIP(), []int{25}
+}
+
+func (x *ListGroupsRequest) GetTopic() string {
+	if x != nil {
+		return x.Topic
+	}
+	return ""
+}
+
+type ListGroupsResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// groups is sorted by name.
+	Groups        []*GroupInfo `protobuf:"bytes,1,rep,name=groups,proto3" json:"groups,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListGroupsResponse) Reset() {
+	*x = ListGroupsResponse{}
+	mi := &file_stratus_v1_stratus_proto_msgTypes[26]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListGroupsResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListGroupsResponse) ProtoMessage() {}
+
+func (x *ListGroupsResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_stratus_v1_stratus_proto_msgTypes[26]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListGroupsResponse.ProtoReflect.Descriptor instead.
+func (*ListGroupsResponse) Descriptor() ([]byte, []int) {
+	return file_stratus_v1_stratus_proto_rawDescGZIP(), []int{26}
+}
+
+func (x *ListGroupsResponse) GetGroups() []*GroupInfo {
+	if x != nil {
+		return x.Groups
+	}
+	return nil
+}
+
+type GroupInfo struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	Name  string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	// position is the last ID the group is done with: every record up to it is
+	// acked, removed, or before where the group was started or moved to.
+	Position uint64 `protobuf:"varint,2,opt,name=position,proto3" json:"position,omitempty"`
+	// lag is how many records after position are not acked, held ones included.
+	Lag uint64 `protobuf:"varint,3,opt,name=lag,proto3" json:"lag,omitempty"`
+	// held is how many records the members hold.
+	Held uint64 `protobuf:"varint,4,opt,name=held,proto3" json:"held,omitempty"`
+	// delayed is how many records wait out the delay of a nack.
+	Delayed uint64 `protobuf:"varint,5,opt,name=delayed,proto3" json:"delayed,omitempty"`
+	// acked_ahead is how many records beyond position are acked.
+	AckedAhead uint64 `protobuf:"varint,6,opt,name=acked_ahead,json=ackedAhead,proto3" json:"acked_ahead,omitempty"`
+	Members    uint64 `protobuf:"varint,7,opt,name=members,proto3" json:"members,omitempty"`
+	// removed_records is how many records were removed from the topic before the
+	// group acked them.
+	RemovedRecords uint64 `protobuf:"varint,8,opt,name=removed_records,json=removedRecords,proto3" json:"removed_records,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
+}
+
+func (x *GroupInfo) Reset() {
+	*x = GroupInfo{}
+	mi := &file_stratus_v1_stratus_proto_msgTypes[27]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GroupInfo) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GroupInfo) ProtoMessage() {}
+
+func (x *GroupInfo) ProtoReflect() protoreflect.Message {
+	mi := &file_stratus_v1_stratus_proto_msgTypes[27]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GroupInfo.ProtoReflect.Descriptor instead.
+func (*GroupInfo) Descriptor() ([]byte, []int) {
+	return file_stratus_v1_stratus_proto_rawDescGZIP(), []int{27}
+}
+
+func (x *GroupInfo) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *GroupInfo) GetPosition() uint64 {
+	if x != nil {
+		return x.Position
+	}
+	return 0
+}
+
+func (x *GroupInfo) GetLag() uint64 {
+	if x != nil {
+		return x.Lag
+	}
+	return 0
+}
+
+func (x *GroupInfo) GetHeld() uint64 {
+	if x != nil {
+		return x.Held
+	}
+	return 0
+}
+
+func (x *GroupInfo) GetDelayed() uint64 {
+	if x != nil {
+		return x.Delayed
+	}
+	return 0
+}
+
+func (x *GroupInfo) GetAckedAhead() uint64 {
+	if x != nil {
+		return x.AckedAhead
+	}
+	return 0
+}
+
+func (x *GroupInfo) GetMembers() uint64 {
+	if x != nil {
+		return x.Members
+	}
+	return 0
+}
+
+func (x *GroupInfo) GetRemovedRecords() uint64 {
+	if x != nil {
+		return x.RemovedRecords
+	}
+	return 0
+}
+
+type SetGroupPositionRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// topic names the stream; empty is the default stream.
+	Topic string `protobuf:"bytes,1,opt,name=topic,proto3" json:"topic,omitempty"`
+	Group string `protobuf:"bytes,2,opt,name=group,proto3" json:"group,omitempty"`
+	// next_id is the next record the group gets, from the first ID in the topic to
+	// the ID the next added record will have. Records the group acked from there
+	// on are delivered again.
+	NextId        uint64 `protobuf:"varint,3,opt,name=next_id,json=nextId,proto3" json:"next_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SetGroupPositionRequest) Reset() {
+	*x = SetGroupPositionRequest{}
+	mi := &file_stratus_v1_stratus_proto_msgTypes[28]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SetGroupPositionRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SetGroupPositionRequest) ProtoMessage() {}
+
+func (x *SetGroupPositionRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_stratus_v1_stratus_proto_msgTypes[28]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SetGroupPositionRequest.ProtoReflect.Descriptor instead.
+func (*SetGroupPositionRequest) Descriptor() ([]byte, []int) {
+	return file_stratus_v1_stratus_proto_rawDescGZIP(), []int{28}
+}
+
+func (x *SetGroupPositionRequest) GetTopic() string {
+	if x != nil {
+		return x.Topic
+	}
+	return ""
+}
+
+func (x *SetGroupPositionRequest) GetGroup() string {
+	if x != nil {
+		return x.Group
+	}
+	return ""
+}
+
+func (x *SetGroupPositionRequest) GetNextId() uint64 {
+	if x != nil {
+		return x.NextId
+	}
+	return 0
+}
+
+type SetGroupPositionResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SetGroupPositionResponse) Reset() {
+	*x = SetGroupPositionResponse{}
+	mi := &file_stratus_v1_stratus_proto_msgTypes[29]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SetGroupPositionResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SetGroupPositionResponse) ProtoMessage() {}
+
+func (x *SetGroupPositionResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_stratus_v1_stratus_proto_msgTypes[29]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SetGroupPositionResponse.ProtoReflect.Descriptor instead.
+func (*SetGroupPositionResponse) Descriptor() ([]byte, []int) {
+	return file_stratus_v1_stratus_proto_rawDescGZIP(), []int{29}
+}
+
+type DeleteGroupRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// topic names the stream; empty is the default stream.
+	Topic         string `protobuf:"bytes,1,opt,name=topic,proto3" json:"topic,omitempty"`
+	Group         string `protobuf:"bytes,2,opt,name=group,proto3" json:"group,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *DeleteGroupRequest) Reset() {
+	*x = DeleteGroupRequest{}
+	mi := &file_stratus_v1_stratus_proto_msgTypes[30]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *DeleteGroupRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*DeleteGroupRequest) ProtoMessage() {}
+
+func (x *DeleteGroupRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_stratus_v1_stratus_proto_msgTypes[30]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use DeleteGroupRequest.ProtoReflect.Descriptor instead.
+func (*DeleteGroupRequest) Descriptor() ([]byte, []int) {
+	return file_stratus_v1_stratus_proto_rawDescGZIP(), []int{30}
+}
+
+func (x *DeleteGroupRequest) GetTopic() string {
+	if x != nil {
+		return x.Topic
+	}
+	return ""
+}
+
+func (x *DeleteGroupRequest) GetGroup() string {
+	if x != nil {
+		return x.Group
+	}
+	return ""
+}
+
+type DeleteGroupResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *DeleteGroupResponse) Reset() {
+	*x = DeleteGroupResponse{}
+	mi := &file_stratus_v1_stratus_proto_msgTypes[31]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *DeleteGroupResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*DeleteGroupResponse) ProtoMessage() {}
+
+func (x *DeleteGroupResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_stratus_v1_stratus_proto_msgTypes[31]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use DeleteGroupResponse.ProtoReflect.Descriptor instead.
+func (*DeleteGroupResponse) Descriptor() ([]byte, []int) {
+	return file_stratus_v1_stratus_proto_rawDescGZIP(), []int{31}
+}
+
 var File_stratus_v1_stratus_proto protoreflect.FileDescriptor
 
 const file_stratus_v1_stratus_proto_rawDesc = "" +
@@ -1085,7 +1841,52 @@ const file_stratus_v1_stratus_proto_rawDesc = "" +
 	"\x05topic\x18\x02 \x01(\tR\x05topic\"\x86\x01\n" +
 	"\x0eDeleteResponse\x12:\n" +
 	"\x0fdeleted_records\x18\x01 \x01(\v2\x11.stratus.v1.RangeR\x0edeletedRecords\x128\n" +
-	"\x0estream_records\x18\x02 \x01(\v2\x11.stratus.v1.RangeR\rstreamRecords2\x92\x04\n" +
+	"\x0estream_records\x18\x02 \x01(\v2\x11.stratus.v1.RangeR\rstreamRecords\"\x13\n" +
+	"\x11ListTopicsRequest\",\n" +
+	"\x12ListTopicsResponse\x12\x16\n" +
+	"\x06topics\x18\x01 \x03(\tR\x06topics\"\xb6\x01\n" +
+	"\x10ReadGroupRequest\x12\x14\n" +
+	"\x05topic\x18\x01 \x01(\tR\x05topic\x12\x14\n" +
+	"\x05group\x18\x02 \x01(\tR\x05group\x12\x19\n" +
+	"\bstart_id\x18\x03 \x01(\x04R\astartId\x12\x1f\n" +
+	"\vmax_unacked\x18\x04 \x01(\x04R\n" +
+	"maxUnacked\x12:\n" +
+	"\vack_timeout\x18\x05 \x01(\v2\x19.google.protobuf.DurationR\n" +
+	"ackTimeout\"O\n" +
+	"\x0fAckGroupRequest\x12\x14\n" +
+	"\x05topic\x18\x01 \x01(\tR\x05topic\x12\x14\n" +
+	"\x05group\x18\x02 \x01(\tR\x05group\x12\x10\n" +
+	"\x03ids\x18\x03 \x03(\x04R\x03ids\"\x12\n" +
+	"\x10AckGroupResponse\"\x81\x01\n" +
+	"\x10NackGroupRequest\x12\x14\n" +
+	"\x05topic\x18\x01 \x01(\tR\x05topic\x12\x14\n" +
+	"\x05group\x18\x02 \x01(\tR\x05group\x12\x10\n" +
+	"\x03ids\x18\x03 \x03(\x04R\x03ids\x12/\n" +
+	"\x05delay\x18\x04 \x01(\v2\x19.google.protobuf.DurationR\x05delay\"\x13\n" +
+	"\x11NackGroupResponse\")\n" +
+	"\x11ListGroupsRequest\x12\x14\n" +
+	"\x05topic\x18\x01 \x01(\tR\x05topic\"C\n" +
+	"\x12ListGroupsResponse\x12-\n" +
+	"\x06groups\x18\x01 \x03(\v2\x15.stratus.v1.GroupInfoR\x06groups\"\xdf\x01\n" +
+	"\tGroupInfo\x12\x12\n" +
+	"\x04name\x18\x01 \x01(\tR\x04name\x12\x1a\n" +
+	"\bposition\x18\x02 \x01(\x04R\bposition\x12\x10\n" +
+	"\x03lag\x18\x03 \x01(\x04R\x03lag\x12\x12\n" +
+	"\x04held\x18\x04 \x01(\x04R\x04held\x12\x18\n" +
+	"\adelayed\x18\x05 \x01(\x04R\adelayed\x12\x1f\n" +
+	"\vacked_ahead\x18\x06 \x01(\x04R\n" +
+	"ackedAhead\x12\x18\n" +
+	"\amembers\x18\a \x01(\x04R\amembers\x12'\n" +
+	"\x0fremoved_records\x18\b \x01(\x04R\x0eremovedRecords\"^\n" +
+	"\x17SetGroupPositionRequest\x12\x14\n" +
+	"\x05topic\x18\x01 \x01(\tR\x05topic\x12\x14\n" +
+	"\x05group\x18\x02 \x01(\tR\x05group\x12\x17\n" +
+	"\anext_id\x18\x03 \x01(\x04R\x06nextId\"\x1a\n" +
+	"\x18SetGroupPositionResponse\"@\n" +
+	"\x12DeleteGroupRequest\x12\x14\n" +
+	"\x05topic\x18\x01 \x01(\tR\x05topic\x12\x14\n" +
+	"\x05group\x18\x02 \x01(\tR\x05group\"\x15\n" +
+	"\x13DeleteGroupResponse2\xb3\b\n" +
 	"\rStreamService\x12?\n" +
 	"\x06Delete\x12\x19.stratus.v1.DeleteRequest\x1a\x1a.stratus.v1.DeleteResponse\x126\n" +
 	"\x03Add\x12\x16.stratus.v1.AddRequest\x1a\x17.stratus.v1.AddResponse\x12C\n" +
@@ -1095,7 +1896,16 @@ const file_stratus_v1_stratus_proto_rawDesc = "" +
 	"\n" +
 	"ReadOffset\x12\x1d.stratus.v1.ReadOffsetRequest\x1a\x18.stratus.v1.ReadResponse0\x01\x12K\n" +
 	"\n" +
-	"FindByTime\x12\x1d.stratus.v1.FindByTimeRequest\x1a\x1e.stratus.v1.FindByTimeResponseB7Z5github.com/barnowlsnest/stratus/api/grpc/v1;stratusv1b\x06proto3"
+	"FindByTime\x12\x1d.stratus.v1.FindByTimeRequest\x1a\x1e.stratus.v1.FindByTimeResponse\x12K\n" +
+	"\n" +
+	"ListTopics\x12\x1d.stratus.v1.ListTopicsRequest\x1a\x1e.stratus.v1.ListTopicsResponse\x12E\n" +
+	"\tReadGroup\x12\x1c.stratus.v1.ReadGroupRequest\x1a\x18.stratus.v1.ReadResponse0\x01\x12E\n" +
+	"\bAckGroup\x12\x1b.stratus.v1.AckGroupRequest\x1a\x1c.stratus.v1.AckGroupResponse\x12H\n" +
+	"\tNackGroup\x12\x1c.stratus.v1.NackGroupRequest\x1a\x1d.stratus.v1.NackGroupResponse\x12K\n" +
+	"\n" +
+	"ListGroups\x12\x1d.stratus.v1.ListGroupsRequest\x1a\x1e.stratus.v1.ListGroupsResponse\x12]\n" +
+	"\x10SetGroupPosition\x12#.stratus.v1.SetGroupPositionRequest\x1a$.stratus.v1.SetGroupPositionResponse\x12N\n" +
+	"\vDeleteGroup\x12\x1e.stratus.v1.DeleteGroupRequest\x1a\x1f.stratus.v1.DeleteGroupResponseB7Z5github.com/barnowlsnest/stratus/api/grpc/v1;stratusv1b\x06proto3"
 
 var (
 	file_stratus_v1_stratus_proto_rawDescOnce sync.Once
@@ -1109,64 +1919,95 @@ func file_stratus_v1_stratus_proto_rawDescGZIP() []byte {
 	return file_stratus_v1_stratus_proto_rawDescData
 }
 
-var file_stratus_v1_stratus_proto_msgTypes = make([]protoimpl.MessageInfo, 18)
+var file_stratus_v1_stratus_proto_msgTypes = make([]protoimpl.MessageInfo, 32)
 var file_stratus_v1_stratus_proto_goTypes = []any{
-	(*GetStreamInfoRequest)(nil),   // 0: stratus.v1.GetStreamInfoRequest
-	(*GetStreamInfoResponse)(nil),  // 1: stratus.v1.GetStreamInfoResponse
-	(*StreamInfo)(nil),             // 2: stratus.v1.StreamInfo
-	(*ReconcileCacheRequest)(nil),  // 3: stratus.v1.ReconcileCacheRequest
-	(*ReconcileCacheResponse)(nil), // 4: stratus.v1.ReconcileCacheResponse
-	(*InputRecord)(nil),            // 5: stratus.v1.InputRecord
-	(*Range)(nil),                  // 6: stratus.v1.Range
-	(*OutputRecord)(nil),           // 7: stratus.v1.OutputRecord
-	(*ReadOffsetRequest)(nil),      // 8: stratus.v1.ReadOffsetRequest
-	(*ReadRangeRequest)(nil),       // 9: stratus.v1.ReadRangeRequest
-	(*AddRequest)(nil),             // 10: stratus.v1.AddRequest
-	(*AddResponse)(nil),            // 11: stratus.v1.AddResponse
-	(*ReadResponse)(nil),           // 12: stratus.v1.ReadResponse
-	(*FindByTimeRequest)(nil),      // 13: stratus.v1.FindByTimeRequest
-	(*FindByTimeResponse)(nil),     // 14: stratus.v1.FindByTimeResponse
-	(*TimedRecord)(nil),            // 15: stratus.v1.TimedRecord
-	(*DeleteRequest)(nil),          // 16: stratus.v1.DeleteRequest
-	(*DeleteResponse)(nil),         // 17: stratus.v1.DeleteResponse
-	(*durationpb.Duration)(nil),    // 18: google.protobuf.Duration
-	(*timestamppb.Timestamp)(nil),  // 19: google.protobuf.Timestamp
+	(*GetStreamInfoRequest)(nil),     // 0: stratus.v1.GetStreamInfoRequest
+	(*GetStreamInfoResponse)(nil),    // 1: stratus.v1.GetStreamInfoResponse
+	(*StreamInfo)(nil),               // 2: stratus.v1.StreamInfo
+	(*ReconcileCacheRequest)(nil),    // 3: stratus.v1.ReconcileCacheRequest
+	(*ReconcileCacheResponse)(nil),   // 4: stratus.v1.ReconcileCacheResponse
+	(*InputRecord)(nil),              // 5: stratus.v1.InputRecord
+	(*Range)(nil),                    // 6: stratus.v1.Range
+	(*OutputRecord)(nil),             // 7: stratus.v1.OutputRecord
+	(*ReadOffsetRequest)(nil),        // 8: stratus.v1.ReadOffsetRequest
+	(*ReadRangeRequest)(nil),         // 9: stratus.v1.ReadRangeRequest
+	(*AddRequest)(nil),               // 10: stratus.v1.AddRequest
+	(*AddResponse)(nil),              // 11: stratus.v1.AddResponse
+	(*ReadResponse)(nil),             // 12: stratus.v1.ReadResponse
+	(*FindByTimeRequest)(nil),        // 13: stratus.v1.FindByTimeRequest
+	(*FindByTimeResponse)(nil),       // 14: stratus.v1.FindByTimeResponse
+	(*TimedRecord)(nil),              // 15: stratus.v1.TimedRecord
+	(*DeleteRequest)(nil),            // 16: stratus.v1.DeleteRequest
+	(*DeleteResponse)(nil),           // 17: stratus.v1.DeleteResponse
+	(*ListTopicsRequest)(nil),        // 18: stratus.v1.ListTopicsRequest
+	(*ListTopicsResponse)(nil),       // 19: stratus.v1.ListTopicsResponse
+	(*ReadGroupRequest)(nil),         // 20: stratus.v1.ReadGroupRequest
+	(*AckGroupRequest)(nil),          // 21: stratus.v1.AckGroupRequest
+	(*AckGroupResponse)(nil),         // 22: stratus.v1.AckGroupResponse
+	(*NackGroupRequest)(nil),         // 23: stratus.v1.NackGroupRequest
+	(*NackGroupResponse)(nil),        // 24: stratus.v1.NackGroupResponse
+	(*ListGroupsRequest)(nil),        // 25: stratus.v1.ListGroupsRequest
+	(*ListGroupsResponse)(nil),       // 26: stratus.v1.ListGroupsResponse
+	(*GroupInfo)(nil),                // 27: stratus.v1.GroupInfo
+	(*SetGroupPositionRequest)(nil),  // 28: stratus.v1.SetGroupPositionRequest
+	(*SetGroupPositionResponse)(nil), // 29: stratus.v1.SetGroupPositionResponse
+	(*DeleteGroupRequest)(nil),       // 30: stratus.v1.DeleteGroupRequest
+	(*DeleteGroupResponse)(nil),      // 31: stratus.v1.DeleteGroupResponse
+	(*durationpb.Duration)(nil),      // 32: google.protobuf.Duration
+	(*timestamppb.Timestamp)(nil),    // 33: google.protobuf.Timestamp
 }
 var file_stratus_v1_stratus_proto_depIdxs = []int32{
 	2,  // 0: stratus.v1.GetStreamInfoResponse.info:type_name -> stratus.v1.StreamInfo
 	6,  // 1: stratus.v1.StreamInfo.range:type_name -> stratus.v1.Range
 	6,  // 2: stratus.v1.ReconcileCacheResponse.range:type_name -> stratus.v1.Range
-	18, // 3: stratus.v1.ReadOffsetRequest.timeout:type_name -> google.protobuf.Duration
-	18, // 4: stratus.v1.ReadRangeRequest.timeout:type_name -> google.protobuf.Duration
+	32, // 3: stratus.v1.ReadOffsetRequest.timeout:type_name -> google.protobuf.Duration
+	32, // 4: stratus.v1.ReadRangeRequest.timeout:type_name -> google.protobuf.Duration
 	5,  // 5: stratus.v1.AddRequest.records:type_name -> stratus.v1.InputRecord
 	6,  // 6: stratus.v1.AddResponse.added_records:type_name -> stratus.v1.Range
 	6,  // 7: stratus.v1.AddResponse.stream_records:type_name -> stratus.v1.Range
 	7,  // 8: stratus.v1.ReadResponse.records:type_name -> stratus.v1.OutputRecord
-	19, // 9: stratus.v1.FindByTimeRequest.start:type_name -> google.protobuf.Timestamp
-	19, // 10: stratus.v1.FindByTimeRequest.end:type_name -> google.protobuf.Timestamp
+	33, // 9: stratus.v1.FindByTimeRequest.start:type_name -> google.protobuf.Timestamp
+	33, // 10: stratus.v1.FindByTimeRequest.end:type_name -> google.protobuf.Timestamp
 	15, // 11: stratus.v1.FindByTimeResponse.records:type_name -> stratus.v1.TimedRecord
-	19, // 12: stratus.v1.TimedRecord.written_at:type_name -> google.protobuf.Timestamp
+	33, // 12: stratus.v1.TimedRecord.written_at:type_name -> google.protobuf.Timestamp
 	6,  // 13: stratus.v1.DeleteResponse.deleted_records:type_name -> stratus.v1.Range
 	6,  // 14: stratus.v1.DeleteResponse.stream_records:type_name -> stratus.v1.Range
-	16, // 15: stratus.v1.StreamService.Delete:input_type -> stratus.v1.DeleteRequest
-	10, // 16: stratus.v1.StreamService.Add:input_type -> stratus.v1.AddRequest
-	9,  // 17: stratus.v1.StreamService.ReadRange:input_type -> stratus.v1.ReadRangeRequest
-	3,  // 18: stratus.v1.StreamService.ReconcileCache:input_type -> stratus.v1.ReconcileCacheRequest
-	0,  // 19: stratus.v1.StreamService.GetStreamInfo:input_type -> stratus.v1.GetStreamInfoRequest
-	8,  // 20: stratus.v1.StreamService.ReadOffset:input_type -> stratus.v1.ReadOffsetRequest
-	13, // 21: stratus.v1.StreamService.FindByTime:input_type -> stratus.v1.FindByTimeRequest
-	17, // 22: stratus.v1.StreamService.Delete:output_type -> stratus.v1.DeleteResponse
-	11, // 23: stratus.v1.StreamService.Add:output_type -> stratus.v1.AddResponse
-	12, // 24: stratus.v1.StreamService.ReadRange:output_type -> stratus.v1.ReadResponse
-	4,  // 25: stratus.v1.StreamService.ReconcileCache:output_type -> stratus.v1.ReconcileCacheResponse
-	1,  // 26: stratus.v1.StreamService.GetStreamInfo:output_type -> stratus.v1.GetStreamInfoResponse
-	12, // 27: stratus.v1.StreamService.ReadOffset:output_type -> stratus.v1.ReadResponse
-	14, // 28: stratus.v1.StreamService.FindByTime:output_type -> stratus.v1.FindByTimeResponse
-	22, // [22:29] is the sub-list for method output_type
-	15, // [15:22] is the sub-list for method input_type
-	15, // [15:15] is the sub-list for extension type_name
-	15, // [15:15] is the sub-list for extension extendee
-	0,  // [0:15] is the sub-list for field type_name
+	32, // 15: stratus.v1.ReadGroupRequest.ack_timeout:type_name -> google.protobuf.Duration
+	32, // 16: stratus.v1.NackGroupRequest.delay:type_name -> google.protobuf.Duration
+	27, // 17: stratus.v1.ListGroupsResponse.groups:type_name -> stratus.v1.GroupInfo
+	16, // 18: stratus.v1.StreamService.Delete:input_type -> stratus.v1.DeleteRequest
+	10, // 19: stratus.v1.StreamService.Add:input_type -> stratus.v1.AddRequest
+	9,  // 20: stratus.v1.StreamService.ReadRange:input_type -> stratus.v1.ReadRangeRequest
+	3,  // 21: stratus.v1.StreamService.ReconcileCache:input_type -> stratus.v1.ReconcileCacheRequest
+	0,  // 22: stratus.v1.StreamService.GetStreamInfo:input_type -> stratus.v1.GetStreamInfoRequest
+	8,  // 23: stratus.v1.StreamService.ReadOffset:input_type -> stratus.v1.ReadOffsetRequest
+	13, // 24: stratus.v1.StreamService.FindByTime:input_type -> stratus.v1.FindByTimeRequest
+	18, // 25: stratus.v1.StreamService.ListTopics:input_type -> stratus.v1.ListTopicsRequest
+	20, // 26: stratus.v1.StreamService.ReadGroup:input_type -> stratus.v1.ReadGroupRequest
+	21, // 27: stratus.v1.StreamService.AckGroup:input_type -> stratus.v1.AckGroupRequest
+	23, // 28: stratus.v1.StreamService.NackGroup:input_type -> stratus.v1.NackGroupRequest
+	25, // 29: stratus.v1.StreamService.ListGroups:input_type -> stratus.v1.ListGroupsRequest
+	28, // 30: stratus.v1.StreamService.SetGroupPosition:input_type -> stratus.v1.SetGroupPositionRequest
+	30, // 31: stratus.v1.StreamService.DeleteGroup:input_type -> stratus.v1.DeleteGroupRequest
+	17, // 32: stratus.v1.StreamService.Delete:output_type -> stratus.v1.DeleteResponse
+	11, // 33: stratus.v1.StreamService.Add:output_type -> stratus.v1.AddResponse
+	12, // 34: stratus.v1.StreamService.ReadRange:output_type -> stratus.v1.ReadResponse
+	4,  // 35: stratus.v1.StreamService.ReconcileCache:output_type -> stratus.v1.ReconcileCacheResponse
+	1,  // 36: stratus.v1.StreamService.GetStreamInfo:output_type -> stratus.v1.GetStreamInfoResponse
+	12, // 37: stratus.v1.StreamService.ReadOffset:output_type -> stratus.v1.ReadResponse
+	14, // 38: stratus.v1.StreamService.FindByTime:output_type -> stratus.v1.FindByTimeResponse
+	19, // 39: stratus.v1.StreamService.ListTopics:output_type -> stratus.v1.ListTopicsResponse
+	12, // 40: stratus.v1.StreamService.ReadGroup:output_type -> stratus.v1.ReadResponse
+	22, // 41: stratus.v1.StreamService.AckGroup:output_type -> stratus.v1.AckGroupResponse
+	24, // 42: stratus.v1.StreamService.NackGroup:output_type -> stratus.v1.NackGroupResponse
+	26, // 43: stratus.v1.StreamService.ListGroups:output_type -> stratus.v1.ListGroupsResponse
+	29, // 44: stratus.v1.StreamService.SetGroupPosition:output_type -> stratus.v1.SetGroupPositionResponse
+	31, // 45: stratus.v1.StreamService.DeleteGroup:output_type -> stratus.v1.DeleteGroupResponse
+	32, // [32:46] is the sub-list for method output_type
+	18, // [18:32] is the sub-list for method input_type
+	18, // [18:18] is the sub-list for extension type_name
+	18, // [18:18] is the sub-list for extension extendee
+	0,  // [0:18] is the sub-list for field type_name
 }
 
 func init() { file_stratus_v1_stratus_proto_init() }
@@ -1180,7 +2021,7 @@ func file_stratus_v1_stratus_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_stratus_v1_stratus_proto_rawDesc), len(file_stratus_v1_stratus_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   18,
+			NumMessages:   32,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

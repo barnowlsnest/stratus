@@ -34,9 +34,9 @@ type fixture struct {
 	storage *storage.Storage
 }
 
-func (s *LifecycleSuite) newFixture(preload, buffer int) *fixture {
+func (s *LifecycleSuite) newFixture(preload, buffer int, walOpts ...wal.Option) *fixture {
 	dir := s.T().TempDir()
-	w, _, err := wal.Open(dir)
+	w, _, err := wal.Open(dir, walOpts...)
 	s.Require().NoError(err)
 	s.T().Cleanup(func() { _ = w.Close() })
 
