@@ -8,8 +8,9 @@ var (
 	ErrNilOption = errors.New("groups: dir and range must be set")
 	// ErrBadLimit means max groups is negative or max unacked is below 1.
 	ErrBadLimit = errors.New("groups: bad limit")
-	// ErrBadName means a group name is empty or longer than MaxNameLen.
-	ErrBadName = errors.New("groups: group name must be 1 to 127 bytes")
+	// ErrBadName means a group name is empty, longer than MaxNameLen or not valid
+	// UTF-8, which no RPC could return.
+	ErrBadName = errors.New("groups: group name must be 1 to 127 bytes of valid UTF-8")
 	// ErrBadMember means a member asked for no records or gave no ack timeout.
 	ErrBadMember = errors.New("groups: max unacked and ack timeout must be above zero")
 	ErrNotFound  = errors.New("groups: group not found")

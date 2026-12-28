@@ -550,6 +550,11 @@ func (s *Stream) GetBatch(ctx context.Context, fromID, toID uint64, dst []*stora
 	return s.getRange(ctx, Range{first: first, last: last}, dst, &readBudget{limit: s.maxReadBytes})
 }
 
+// MaxBatchRecords is the most records one GetBatch returns.
+func (s *Stream) MaxBatchRecords() uint64 {
+	return s.storage.MaxBatchRecords()
+}
+
 // FindByTime returns the first page of the records written from start to end,
 // both included, up to the last readable record; a zero end has no upper limit.
 // The page is empty when there are none. It reads from the WAL, because cached

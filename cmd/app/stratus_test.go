@@ -21,8 +21,10 @@ import (
 	stratusv1 "github.com/barnowlsnest/stratus/api/grpc/stratus/v1"
 	"github.com/barnowlsnest/stratus/cmd/app/config"
 	"github.com/barnowlsnest/stratus/cmd/app/server"
+	"github.com/barnowlsnest/stratus/internal/groups"
 	"github.com/barnowlsnest/stratus/internal/storage"
 	"github.com/barnowlsnest/stratus/internal/stream"
+	"github.com/barnowlsnest/stratus/internal/topics"
 )
 
 const (
@@ -61,6 +63,8 @@ func (f *stopStream) GetBatch(_ context.Context, _, _ uint64, dst []*storage.Rec
 
 func (f *stopStream) FirstID() uint64 { return 1 }
 
+func (f *stopStream) MaxBatchRecords() uint64 { return 1 }
+
 func (f *stopStream) Watch() (wake <-chan struct{}, stop func()) {
 	f.watching <- struct{}{}
 
@@ -97,9 +101,18 @@ func TestStopSuite(t *testing.T) {
 func (s *StopSuite) serve(str server.Stream) (grpcServer *grpc.Server, apiServer *server.Server, client stratusv1.StreamServiceClient) {
 	s.T().Helper()
 
+	return s.serveTopics(oneTopic{str})
+}
+
+// serveTopics is serve for a set of topics.
+func (s *StopSuite) serveTopics(
+	all server.Topics,
+) (grpcServer *grpc.Server, apiServer *server.Server, client stratusv1.StreamServiceClient) {
+	s.T().Helper()
+
 	lis := bufconn.Listen(1 << 20)
 	grpcServer = grpc.NewServer()
-	apiServer = server.New(oneTopic{str})
+	apiServer = server.New(all)
 	stratusv1.RegisterStreamServiceServer(grpcServer, apiServer)
 
 	served := make(chan struct{})
@@ -176,6 +189,34 @@ func (s *StopSuite) TestStopEndsTails() {
 	s.False(forced)
 	s.Less(elapsed, stopWait)
 	s.Equal(codes.Unavailable, status.Code(s.receiveErr(tail)))
+}
+
+// groupTopic is oneTopic with consumer groups.
+type groupTopic struct {
+	oneTopic
+	groups *groups.Groups
+}
+
+func (t groupTopic) Groups(string) (*groups.Groups, error) { return t.groups, nil }
+
+// An open ReadGroup stream, which has no timeout, ends with UNAVAILABLE too and
+// does not hold shutdown up.
+func (s *StopSuite) TestStopEndsReadGroup() {
+	str := newStopStream(0)
+	all, err := groups.New(groups.WithDir(s.T().TempDir()), groups.WithMaxGroups(1), groups.WithMaxUnacked(1),
+		groups.WithRange(func() (first, last uint64) { return 0, 0 }))
+	s.Require().NoError(err)
+	grpcServer, apiServer, client := s.serveTopics(groupTopic{oneTopic{str}, all})
+
+	records, err := client.ReadGroup(context.Background(), &stratusv1.ReadGroupRequest{
+		Group: "workers", MaxUnacked: 1, AckTimeout: durationpb.New(tailTimeout),
+	})
+	s.Require().NoError(err)
+	s.waitFor(str.watching, "ReadGroup")
+
+	s.False(stopGRPC(stopArgs{grpc: grpcServer, api: apiServer, timeout: stopWait}))
+	s.Equal(codes.Unavailable, status.Code(s.receiveErr(records)))
+	s.Zero(all.List()[0].Members)
 }
 
 // A unary RPC in progress when shutdown starts finishes normally if it does so
@@ -516,5 +557,9 @@ func (t oneTopic) Get(string) (server.Stream, error) { return t.str, nil }
 func (t oneTopic) GetOrCreate(context.Context, string, []*storage.Record) (server.Stream, error) {
 	return t.str, nil
 }
+
+func (oneTopic) Groups(string) (*groups.Groups, error) { return nil, topics.ErrNotFound }
+
+func (oneTopic) Names() []string { return nil }
 
 func (oneTopic) StopCreating() {}

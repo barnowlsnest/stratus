@@ -321,9 +321,9 @@ func stopServing(a stopArgs) (forced bool) {
 	return forced
 }
 
-// stopGRPC ends the ReadOffset tails, then waits up to timeout for the other
-// open RPCs to finish before forcing a stop. It reports whether it forced one.
-// A forced stop cancels the RPCs left and waits for their handlers to return,
+// stopGRPC ends the ReadOffset tails and ReadGroup streams, then waits up to
+// timeout for the other open RPCs to finish before forcing a stop. It reports
+// whether it forced one. A forced stop cancels the RPCs left and waits for their handlers to return,
 // so the stream and WAL never close under one. That wait is bounded: every
 // handler returns once canceled, except for a WAL write or cut the writer has
 // already accepted, which runs to completion.

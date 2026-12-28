@@ -139,6 +139,11 @@ func (s *Storage) MaxRangeRecords() uint64 {
 	return s.maxRangeRecords
 }
 
+// MaxBatchRecords is the most records ClampBatch lets one message hold.
+func (s *Storage) MaxBatchRecords() uint64 {
+	return s.maxReadBatchSize
+}
+
 // New builds the storage, reads the format file in the WAL directory (writing
 // it the first time) and puts back the dedup keys of the records written within
 // the dedup window, so a retry across a restart is still a duplicate. It starts

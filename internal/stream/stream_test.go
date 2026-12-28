@@ -475,6 +475,16 @@ func (s *StreamSuite) TestReadableRange() {
 	expect([2]uint64{2, 3})
 }
 
+// MaxBatchRecords is the limit GetBatch keeps to.
+func (s *StreamSuite) TestMaxBatchRecords() {
+	str := s.startWith(startConfig{preload: s.newRecords(5), capacity: 16, buffer: 1, maxReadBatch: 3})
+	s.Equal(uint64(3), str.stream.MaxBatchRecords())
+
+	records, err := str.stream.GetBatch(context.Background(), 1, 5, nil)
+	s.Require().NoError(err)
+	s.Len(records, 3)
+}
+
 // An empty stream has the range 0-0, which holds no records: Info counts none
 // and ReconcileCache has nothing to load.
 func (s *StreamSuite) TestInfoAndReconcileBySize() {

@@ -10,8 +10,10 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -217,6 +219,14 @@ func (t *Topics) Groups(name string) (*groups.Groups, error) {
 	}
 
 	return t.topics[name].Groups, nil
+}
+
+// Names returns the name of every topic, the default one included, sorted.
+func (t *Topics) Names() []string {
+	t.mu.RLock()
+	defer t.mu.RUnlock()
+
+	return slices.Sorted(maps.Keys(t.topics))
 }
 
 // lookup is Get for a caller that holds mu.

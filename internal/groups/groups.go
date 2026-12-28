@@ -19,6 +19,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/barnowlsnest/go-logslib/v2/pkg/logger"
 	"github.com/barnowlsnest/go-logslib/v2/pkg/sharedlog"
@@ -407,7 +408,7 @@ func (s *Groups) path(name string) string {
 }
 
 func checkName(name string) error {
-	if name == "" || len(name) > MaxNameLen {
+	if name == "" || len(name) > MaxNameLen || !utf8.ValidString(name) {
 		return ErrBadName
 	}
 

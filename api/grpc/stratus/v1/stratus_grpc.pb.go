@@ -19,13 +19,20 @@ import (
 const _ = grpc.SupportPackageIsVersion9
 
 const (
-	StreamService_Delete_FullMethodName         = "/stratus.v1.StreamService/Delete"
-	StreamService_Add_FullMethodName            = "/stratus.v1.StreamService/Add"
-	StreamService_ReadRange_FullMethodName      = "/stratus.v1.StreamService/ReadRange"
-	StreamService_ReconcileCache_FullMethodName = "/stratus.v1.StreamService/ReconcileCache"
-	StreamService_GetStreamInfo_FullMethodName  = "/stratus.v1.StreamService/GetStreamInfo"
-	StreamService_ReadOffset_FullMethodName     = "/stratus.v1.StreamService/ReadOffset"
-	StreamService_FindByTime_FullMethodName     = "/stratus.v1.StreamService/FindByTime"
+	StreamService_Delete_FullMethodName           = "/stratus.v1.StreamService/Delete"
+	StreamService_Add_FullMethodName              = "/stratus.v1.StreamService/Add"
+	StreamService_ReadRange_FullMethodName        = "/stratus.v1.StreamService/ReadRange"
+	StreamService_ReconcileCache_FullMethodName   = "/stratus.v1.StreamService/ReconcileCache"
+	StreamService_GetStreamInfo_FullMethodName    = "/stratus.v1.StreamService/GetStreamInfo"
+	StreamService_ReadOffset_FullMethodName       = "/stratus.v1.StreamService/ReadOffset"
+	StreamService_FindByTime_FullMethodName       = "/stratus.v1.StreamService/FindByTime"
+	StreamService_ListTopics_FullMethodName       = "/stratus.v1.StreamService/ListTopics"
+	StreamService_ReadGroup_FullMethodName        = "/stratus.v1.StreamService/ReadGroup"
+	StreamService_AckGroup_FullMethodName         = "/stratus.v1.StreamService/AckGroup"
+	StreamService_NackGroup_FullMethodName        = "/stratus.v1.StreamService/NackGroup"
+	StreamService_ListGroups_FullMethodName       = "/stratus.v1.StreamService/ListGroups"
+	StreamService_SetGroupPosition_FullMethodName = "/stratus.v1.StreamService/SetGroupPosition"
+	StreamService_DeleteGroup_FullMethodName      = "/stratus.v1.StreamService/DeleteGroup"
 )
 
 // StreamServiceClient is the client API for StreamService service.
@@ -40,6 +47,24 @@ type StreamServiceClient interface {
 	ReadOffset(ctx context.Context, in *ReadOffsetRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[ReadResponse], error)
 	// FindByTime returns the records written in a time range, one page per call.
 	FindByTime(ctx context.Context, in *FindByTimeRequest, opts ...grpc.CallOption) (*FindByTimeResponse, error)
+	// ListTopics returns the names of all topics.
+	ListTopics(ctx context.Context, in *ListTopicsRequest, opts ...grpc.CallOption) (*ListTopicsResponse, error)
+	// ReadGroup joins a consumer group and streams records to its new member until
+	// the call ends. Each record goes to one member, which acks it with AckGroup.
+	// What it has not acked when its stream ends goes to other members, so a record
+	// may be delivered more than once.
+	ReadGroup(ctx context.Context, in *ReadGroupRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[ReadResponse], error)
+	// AckGroup marks records as processed, all of them or none, and returns once
+	// that is stored.
+	AckGroup(ctx context.Context, in *AckGroupRequest, opts ...grpc.CallOption) (*AckGroupResponse, error)
+	// NackGroup gives records back to the group, to be delivered again.
+	NackGroup(ctx context.Context, in *NackGroupRequest, opts ...grpc.CallOption) (*NackGroupResponse, error)
+	// ListGroups describes the consumer groups of a topic.
+	ListGroups(ctx context.Context, in *ListGroupsRequest, opts ...grpc.CallOption) (*ListGroupsResponse, error)
+	// SetGroupPosition moves a group that has no members.
+	SetGroupPosition(ctx context.Context, in *SetGroupPositionRequest, opts ...grpc.CallOption) (*SetGroupPositionResponse, error)
+	// DeleteGroup deletes a group that has no members.
+	DeleteGroup(ctx context.Context, in *DeleteGroupRequest, opts ...grpc.CallOption) (*DeleteGroupResponse, error)
 }
 
 type streamServiceClient struct {
@@ -129,6 +154,85 @@ func (c *streamServiceClient) FindByTime(ctx context.Context, in *FindByTimeRequ
 	return out, nil
 }
 
+func (c *streamServiceClient) ListTopics(ctx context.Context, in *ListTopicsRequest, opts ...grpc.CallOption) (*ListTopicsResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ListTopicsResponse)
+	err := c.cc.Invoke(ctx, StreamService_ListTopics_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *streamServiceClient) ReadGroup(ctx context.Context, in *ReadGroupRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[ReadResponse], error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	stream, err := c.cc.NewStream(ctx, &StreamService_ServiceDesc.Streams[1], StreamService_ReadGroup_FullMethodName, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	x := &grpc.GenericClientStream[ReadGroupRequest, ReadResponse]{ClientStream: stream}
+	if err := x.ClientStream.SendMsg(in); err != nil {
+		return nil, err
+	}
+	if err := x.ClientStream.CloseSend(); err != nil {
+		return nil, err
+	}
+	return x, nil
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type StreamService_ReadGroupClient = grpc.ServerStreamingClient[ReadResponse]
+
+func (c *streamServiceClient) AckGroup(ctx context.Context, in *AckGroupRequest, opts ...grpc.CallOption) (*AckGroupResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(AckGroupResponse)
+	err := c.cc.Invoke(ctx, StreamService_AckGroup_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *streamServiceClient) NackGroup(ctx context.Context, in *NackGroupRequest, opts ...grpc.CallOption) (*NackGroupResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(NackGroupResponse)
+	err := c.cc.Invoke(ctx, StreamService_NackGroup_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *streamServiceClient) ListGroups(ctx context.Context, in *ListGroupsRequest, opts ...grpc.CallOption) (*ListGroupsResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ListGroupsResponse)
+	err := c.cc.Invoke(ctx, StreamService_ListGroups_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *streamServiceClient) SetGroupPosition(ctx context.Context, in *SetGroupPositionRequest, opts ...grpc.CallOption) (*SetGroupPositionResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(SetGroupPositionResponse)
+	err := c.cc.Invoke(ctx, StreamService_SetGroupPosition_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *streamServiceClient) DeleteGroup(ctx context.Context, in *DeleteGroupRequest, opts ...grpc.CallOption) (*DeleteGroupResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(DeleteGroupResponse)
+	err := c.cc.Invoke(ctx, StreamService_DeleteGroup_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // StreamServiceServer is the server API for StreamService service.
 // All implementations must embed UnimplementedStreamServiceServer
 // for forward compatibility.
@@ -141,6 +245,24 @@ type StreamServiceServer interface {
 	ReadOffset(*ReadOffsetRequest, grpc.ServerStreamingServer[ReadResponse]) error
 	// FindByTime returns the records written in a time range, one page per call.
 	FindByTime(context.Context, *FindByTimeRequest) (*FindByTimeResponse, error)
+	// ListTopics returns the names of all topics.
+	ListTopics(context.Context, *ListTopicsRequest) (*ListTopicsResponse, error)
+	// ReadGroup joins a consumer group and streams records to its new member until
+	// the call ends. Each record goes to one member, which acks it with AckGroup.
+	// What it has not acked when its stream ends goes to other members, so a record
+	// may be delivered more than once.
+	ReadGroup(*ReadGroupRequest, grpc.ServerStreamingServer[ReadResponse]) error
+	// AckGroup marks records as processed, all of them or none, and returns once
+	// that is stored.
+	AckGroup(context.Context, *AckGroupRequest) (*AckGroupResponse, error)
+	// NackGroup gives records back to the group, to be delivered again.
+	NackGroup(context.Context, *NackGroupRequest) (*NackGroupResponse, error)
+	// ListGroups describes the consumer groups of a topic.
+	ListGroups(context.Context, *ListGroupsRequest) (*ListGroupsResponse, error)
+	// SetGroupPosition moves a group that has no members.
+	SetGroupPosition(context.Context, *SetGroupPositionRequest) (*SetGroupPositionResponse, error)
+	// DeleteGroup deletes a group that has no members.
+	DeleteGroup(context.Context, *DeleteGroupRequest) (*DeleteGroupResponse, error)
 	mustEmbedUnimplementedStreamServiceServer()
 }
 
@@ -171,6 +293,27 @@ func (UnimplementedStreamServiceServer) ReadOffset(*ReadOffsetRequest, grpc.Serv
 }
 func (UnimplementedStreamServiceServer) FindByTime(context.Context, *FindByTimeRequest) (*FindByTimeResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method FindByTime not implemented")
+}
+func (UnimplementedStreamServiceServer) ListTopics(context.Context, *ListTopicsRequest) (*ListTopicsResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ListTopics not implemented")
+}
+func (UnimplementedStreamServiceServer) ReadGroup(*ReadGroupRequest, grpc.ServerStreamingServer[ReadResponse]) error {
+	return status.Error(codes.Unimplemented, "method ReadGroup not implemented")
+}
+func (UnimplementedStreamServiceServer) AckGroup(context.Context, *AckGroupRequest) (*AckGroupResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method AckGroup not implemented")
+}
+func (UnimplementedStreamServiceServer) NackGroup(context.Context, *NackGroupRequest) (*NackGroupResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method NackGroup not implemented")
+}
+func (UnimplementedStreamServiceServer) ListGroups(context.Context, *ListGroupsRequest) (*ListGroupsResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ListGroups not implemented")
+}
+func (UnimplementedStreamServiceServer) SetGroupPosition(context.Context, *SetGroupPositionRequest) (*SetGroupPositionResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method SetGroupPosition not implemented")
+}
+func (UnimplementedStreamServiceServer) DeleteGroup(context.Context, *DeleteGroupRequest) (*DeleteGroupResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method DeleteGroup not implemented")
 }
 func (UnimplementedStreamServiceServer) mustEmbedUnimplementedStreamServiceServer() {}
 func (UnimplementedStreamServiceServer) testEmbeddedByValue()                       {}
@@ -312,6 +455,125 @@ func _StreamService_FindByTime_Handler(srv interface{}, ctx context.Context, dec
 	return interceptor(ctx, in, info, handler)
 }
 
+func _StreamService_ListTopics_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ListTopicsRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(StreamServiceServer).ListTopics(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: StreamService_ListTopics_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(StreamServiceServer).ListTopics(ctx, req.(*ListTopicsRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _StreamService_ReadGroup_Handler(srv interface{}, stream grpc.ServerStream) error {
+	m := new(ReadGroupRequest)
+	if err := stream.RecvMsg(m); err != nil {
+		return err
+	}
+	return srv.(StreamServiceServer).ReadGroup(m, &grpc.GenericServerStream[ReadGroupRequest, ReadResponse]{ServerStream: stream})
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type StreamService_ReadGroupServer = grpc.ServerStreamingServer[ReadResponse]
+
+func _StreamService_AckGroup_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(AckGroupRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(StreamServiceServer).AckGroup(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: StreamService_AckGroup_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(StreamServiceServer).AckGroup(ctx, req.(*AckGroupRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _StreamService_NackGroup_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(NackGroupRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(StreamServiceServer).NackGroup(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: StreamService_NackGroup_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(StreamServiceServer).NackGroup(ctx, req.(*NackGroupRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _StreamService_ListGroups_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ListGroupsRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(StreamServiceServer).ListGroups(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: StreamService_ListGroups_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(StreamServiceServer).ListGroups(ctx, req.(*ListGroupsRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _StreamService_SetGroupPosition_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(SetGroupPositionRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(StreamServiceServer).SetGroupPosition(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: StreamService_SetGroupPosition_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(StreamServiceServer).SetGroupPosition(ctx, req.(*SetGroupPositionRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _StreamService_DeleteGroup_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(DeleteGroupRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(StreamServiceServer).DeleteGroup(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: StreamService_DeleteGroup_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(StreamServiceServer).DeleteGroup(ctx, req.(*DeleteGroupRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // StreamService_ServiceDesc is the grpc.ServiceDesc for StreamService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -343,11 +605,40 @@ var StreamService_ServiceDesc = grpc.ServiceDesc{
 			MethodName: "FindByTime",
 			Handler:    _StreamService_FindByTime_Handler,
 		},
+		{
+			MethodName: "ListTopics",
+			Handler:    _StreamService_ListTopics_Handler,
+		},
+		{
+			MethodName: "AckGroup",
+			Handler:    _StreamService_AckGroup_Handler,
+		},
+		{
+			MethodName: "NackGroup",
+			Handler:    _StreamService_NackGroup_Handler,
+		},
+		{
+			MethodName: "ListGroups",
+			Handler:    _StreamService_ListGroups_Handler,
+		},
+		{
+			MethodName: "SetGroupPosition",
+			Handler:    _StreamService_SetGroupPosition_Handler,
+		},
+		{
+			MethodName: "DeleteGroup",
+			Handler:    _StreamService_DeleteGroup_Handler,
+		},
 	},
 	Streams: []grpc.StreamDesc{
 		{
 			StreamName:    "ReadOffset",
 			Handler:       _StreamService_ReadOffset_Handler,
+			ServerStreams: true,
+		},
+		{
+			StreamName:    "ReadGroup",
+			Handler:       _StreamService_ReadGroup_Handler,
 			ServerStreams: true,
 		},
 	},

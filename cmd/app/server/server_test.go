@@ -22,8 +22,10 @@ import (
 
 	stratusv1api "github.com/barnowlsnest/stratus/api/grpc/stratus/v1"
 	"github.com/barnowlsnest/stratus/internal/dedup"
+	"github.com/barnowlsnest/stratus/internal/groups"
 	"github.com/barnowlsnest/stratus/internal/storage"
 	"github.com/barnowlsnest/stratus/internal/stream"
+	"github.com/barnowlsnest/stratus/internal/topics"
 	"github.com/barnowlsnest/stratus/pkg/stratusv1"
 )
 
@@ -582,6 +584,10 @@ func (t oneTopic) Get(string) (Stream, error) { return t.str, nil }
 func (t oneTopic) GetOrCreate(context.Context, string, []*storage.Record) (Stream, error) {
 	return t.str, nil
 }
+
+func (oneTopic) Groups(string) (*groups.Groups, error) { return nil, topics.ErrNotFound }
+
+func (oneTopic) Names() []string { return nil }
 
 func (oneTopic) StopCreating() {}
 

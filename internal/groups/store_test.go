@@ -138,6 +138,7 @@ func (s *GroupsSuite) TestLoadRefused() {
 			maxGroups: 1, expected: ErrBadFile},
 		{name: "range backwards", file: "61", data: encode(fileState{Version: 1, Acked: []idRange{{4, 3}}}), maxGroups: 1, expected: ErrBadFile},
 		{name: "not hex", file: "notes", data: encode(good), maxGroups: 1, expected: ErrBadFile},
+		{name: "name not UTF-8", file: "ff", data: encode(good), maxGroups: 1, expected: ErrBadFile},
 		{name: "upper-case hex", file: "6A", data: encode(good), maxGroups: 1, expected: ErrBadFile},
 	}
 
