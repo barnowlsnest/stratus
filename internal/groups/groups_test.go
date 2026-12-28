@@ -845,3 +845,21 @@ func (s *GroupsSuite) TestRemovedUpToAcked() {
 	s.Equal(uint64(3), f.info().Removed)
 	s.Len(f.warns, 1)
 }
+
+// A move ends delays: an old one does not free a record that a member holds now.
+func (s *GroupsSuite) TestMoveEndsDelays() {
+	s.inBubble(func() {
+		f := s.open(s.T().TempDir(), 1)
+		m := f.join(1)
+		f.takes(m, 1, 1)
+		f.nack(hold/2, 1)
+		m.Leave()
+		s.Require().NoError(f.SetPosition(workers, 1))
+
+		a, b := f.join(1), f.join(1)
+		f.takes(a, 1, 1)
+		time.Sleep(hold / 2)
+		f.takesNothing(b)
+		s.Equal(uint64(1), f.info().Held)
+	})
+}

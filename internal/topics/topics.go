@@ -19,6 +19,7 @@ import (
 	"github.com/barnowlsnest/go-logslib/v2/pkg/logger"
 	"github.com/barnowlsnest/go-logslib/v2/pkg/sharedlog"
 
+	"github.com/barnowlsnest/stratus/internal/groups"
 	"github.com/barnowlsnest/stratus/internal/storage"
 	"github.com/barnowlsnest/stratus/internal/stream"
 )
@@ -38,9 +39,11 @@ const (
 )
 
 type (
-	// Topic is an open topic: its stream, and what closes the WAL under it.
+	// Topic is an open topic: its stream, its consumer groups, and what closes
+	// the WAL under them.
 	Topic struct {
 		Stream *stream.Stream
+		Groups *groups.Groups
 		Close  func() error
 		// failed is set when a new topic's stream did not start: the topic is
 		// kept only so Close closes its WAL.
@@ -197,6 +200,23 @@ func (t *Topics) Get(name string) (*stream.Stream, error) {
 	defer t.mu.RUnlock()
 
 	return t.lookup(name)
+}
+
+// Groups returns the consumer groups of a topic, or ErrNotFound. It never
+// creates a topic.
+func (t *Topics) Groups(name string) (*groups.Groups, error) {
+	if len(name) > MaxNameLen {
+		return nil, ErrNameTooLong
+	}
+
+	t.mu.RLock()
+	defer t.mu.RUnlock()
+
+	if _, err := t.lookup(name); err != nil {
+		return nil, err
+	}
+
+	return t.topics[name].Groups, nil
 }
 
 // lookup is Get for a caller that holds mu.

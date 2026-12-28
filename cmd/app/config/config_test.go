@@ -26,28 +26,42 @@ func (s *ConfigSuite) TestValidate() {
 		cfg      Config
 		expected error
 	}{
-		{name: "no host, no token, no tls", cfg: Config{ShutdownTimeout: shutdown, StartTimeout: start}},
-		{name: "loopback, no token, no tls", cfg: Config{Host: "127.0.0.1", ShutdownTimeout: shutdown, StartTimeout: start}},
-		{name: "all interfaces, no token, no tls", cfg: Config{Host: "0.0.0.0", ShutdownTimeout: shutdown, StartTimeout: start}},
-		{name: "all interfaces, with token, no tls", cfg: Config{Host: "0.0.0.0", AuthToken: "t", ShutdownTimeout: shutdown, StartTimeout: start}},
+		{name: "no host, no token, no tls", cfg: Config{ShutdownTimeout: shutdown, StartTimeout: start, MaxGroupUnacked: 1}},
+		{name: "loopback, no token, no tls", cfg: Config{Host: "127.0.0.1", ShutdownTimeout: shutdown, StartTimeout: start, MaxGroupUnacked: 1}},
+		{name: "all interfaces, no token, no tls", cfg: Config{Host: "0.0.0.0", ShutdownTimeout: shutdown, StartTimeout: start, MaxGroupUnacked: 1}},
+		{
+			name: "all interfaces, with token, no tls",
+			cfg:  Config{Host: "0.0.0.0", AuthToken: "t", ShutdownTimeout: shutdown, StartTimeout: start, MaxGroupUnacked: 1},
+		},
 		{
 			name: "all interfaces, with token and tls",
 			cfg: Config{
 				Host: "0.0.0.0", AuthToken: "t",
 				TLSCertFile: "c.pem", TLSKeyFile: "k.pem",
-				ShutdownTimeout: shutdown, StartTimeout: start,
+				ShutdownTimeout: shutdown, StartTimeout: start, MaxGroupUnacked: 1,
 			},
 		},
 		{name: "cert without key", cfg: Config{TLSCertFile: "c.pem", ShutdownTimeout: shutdown, StartTimeout: start}, expected: ErrIncompleteTLS},
 		{name: "key without cert", cfg: Config{TLSKeyFile: "k.pem", ShutdownTimeout: shutdown, StartTimeout: start}, expected: ErrIncompleteTLS},
 		{name: "shutdown timeout unset", cfg: Config{}, expected: ErrInvalidShutdownTimeout},
 		{name: "shutdown timeout negative", cfg: Config{ShutdownTimeout: -time.Second}, expected: ErrInvalidShutdownTimeout},
-		{name: "shutdown timeout set", cfg: Config{ShutdownTimeout: time.Nanosecond, StartTimeout: start}},
+		{name: "shutdown timeout set", cfg: Config{ShutdownTimeout: time.Nanosecond, StartTimeout: start, MaxGroupUnacked: 1}},
 		{name: "start timeout unset", cfg: Config{ShutdownTimeout: shutdown}, expected: ErrInvalidStartTimeout},
 		{name: "start timeout negative", cfg: Config{ShutdownTimeout: shutdown, StartTimeout: -time.Second}, expected: ErrInvalidStartTimeout},
-		{name: "start timeout set", cfg: Config{ShutdownTimeout: shutdown, StartTimeout: time.Nanosecond}},
+		{name: "start timeout set", cfg: Config{ShutdownTimeout: shutdown, StartTimeout: time.Nanosecond, MaxGroupUnacked: 1}},
 		{name: "max topics negative", cfg: Config{MaxTopics: -1, ShutdownTimeout: shutdown, StartTimeout: start}, expected: ErrInvalidMaxTopics},
-		{name: "max topics zero", cfg: Config{MaxTopics: 0, ShutdownTimeout: shutdown, StartTimeout: start}},
+		{name: "max topics zero", cfg: Config{MaxTopics: 0, ShutdownTimeout: shutdown, StartTimeout: start, MaxGroupUnacked: 1}},
+		{
+			name:     "max groups negative",
+			cfg:      Config{MaxGroups: -1, MaxGroupUnacked: 1, ShutdownTimeout: shutdown, StartTimeout: start},
+			expected: ErrInvalidMaxGroups,
+		},
+		{name: "max group unacked unset", cfg: Config{ShutdownTimeout: shutdown, StartTimeout: start}, expected: ErrInvalidMaxGroupUnacked},
+		{
+			name:     "max group unacked negative",
+			cfg:      Config{MaxGroupUnacked: -1, ShutdownTimeout: shutdown, StartTimeout: start},
+			expected: ErrInvalidMaxGroupUnacked,
+		},
 	}
 
 	for i := range cases {

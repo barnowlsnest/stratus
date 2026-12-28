@@ -56,6 +56,7 @@ func (s *TopicsSuite) serve(dir string, maxTopics int) (all *topics.Topics, api 
 	cfg := &config.Config{
 		WALDir: dir, MaxTopics: maxTopics, DedupWindow: time.Hour, CacheSize: 64, SubscriberBuffer: 16,
 		WALBatchSize: 16, WALMaxSegmentSize: 1 << 20, WALMaxRecordSize: 1 << 10,
+		MaxGroups: 2, MaxGroupUnacked: 4,
 	}
 	quiet := logger.New(logger.Config{Level: logger.FatalLevel, Format: logger.TextFormat, Output: io.Discard})
 
@@ -554,7 +555,7 @@ func (s *TopicsSuite) TestNewTopicIgnoresStartTimeout() {
 	quiet := logger.New(logger.Config{Level: logger.FatalLevel, Format: logger.TextFormat, Output: io.Discard})
 
 	synctest.Test(s.T(), func(*testing.T) {
-		cfg := &config.Config{WALDir: dir, MaxTopics: 1, WALMaxRecordSize: 1 << 10, StartTimeout: time.Hour}
+		cfg := &config.Config{WALDir: dir, MaxTopics: 1, WALMaxRecordSize: 1 << 10, StartTimeout: time.Hour, MaxGroupUnacked: 1}
 		var failed error
 		// The stream is never started, so the creation waits its whole limit.
 		all, err := newTopics(cfg, quiet, func(err error) { failed = err }, func(string, *stream.Stream) {})

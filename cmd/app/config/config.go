@@ -17,6 +17,10 @@ var (
 	ErrInvalidStartTimeout = errors.New("config: start_timeout must be greater than zero")
 	// ErrInvalidMaxTopics rejects a negative max_topics; zero turns named topics off.
 	ErrInvalidMaxTopics = errors.New("config: max_topics must be zero or greater")
+	// ErrInvalidMaxGroups rejects a negative max_groups; zero turns groups off.
+	ErrInvalidMaxGroups = errors.New("config: max_groups must be zero or greater")
+	// ErrInvalidMaxGroupUnacked rejects a max_group_unacked below one.
+	ErrInvalidMaxGroupUnacked = errors.New("config: max_group_unacked must be greater than zero")
 )
 
 const (
@@ -57,6 +61,8 @@ type Config struct {
 	CacheSize         int           `name:"cache_size" default:"4096" usage:"newest records kept in memory"`
 	SubscriberBuffer  int           `name:"subscriber_buffer" default:"1024" usage:"wal follower queue size; keep it at or below cache_size"`
 	MaxTopics         int           `name:"max_topics" default:"64" usage:"maximum number of named topics; 0 turns them off"`
+	MaxGroups         int           `name:"max_groups" default:"16" usage:"maximum number of consumer groups per topic; 0 turns them off"`
+	MaxGroupUnacked   int           `name:"max_group_unacked" default:"512" usage:"maximum records a group has held, delayed or acked out of order"`
 	Port              int           `name:"port" default:"8000" usage:"port to listen on"`
 	WALBatchSize      int           `name:"wal_batch_size" usage:"number of wal records per fsync batch"`
 	WALMaxRecordSize  int           `name:"wal_max_record_size" usage:"maximum wal record size in bytes"`
@@ -97,6 +103,14 @@ func (c *Config) Validate() error {
 
 	if c.MaxTopics < 0 {
 		return ErrInvalidMaxTopics
+	}
+
+	if c.MaxGroups < 0 {
+		return ErrInvalidMaxGroups
+	}
+
+	if c.MaxGroupUnacked < 1 {
+		return ErrInvalidMaxGroupUnacked
 	}
 
 	return nil
