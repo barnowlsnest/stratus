@@ -50,6 +50,11 @@ func (f *groupServer) SetGroupPosition(_ context.Context, req *pb.SetGroupPositi
 	return &pb.SetGroupPositionResponse{}, nil
 }
 
+func (f *groupServer) DeleteGroup(_ context.Context, req *pb.DeleteGroupRequest) (*pb.DeleteGroupResponse, error) {
+	f.requests = append(f.requests, req)
+	return &pb.DeleteGroupResponse{}, nil
+}
+
 func (f *groupServer) ListTopics(_ context.Context, req *pb.ListTopicsRequest) (*pb.ListTopicsResponse, error) {
 	f.requests = append(f.requests, req)
 	return &pb.ListTopicsResponse{Topics: []string{""}}, nil
@@ -110,6 +115,7 @@ func (s *GroupSuite) TestGroup() {
 		{name: "nack with delay", args: []string{"nack", "-g", "g", "-i", "3", "--delay", "1m"},
 			expected: []proto.Message{&pb.NackGroupRequest{Group: "g", Ids: []uint64{3}, Delay: durationpb.New(time.Minute)}}},
 		{name: "set", args: []string{"set", "-g", "g", "-n", "9"}, expected: []proto.Message{&pb.SetGroupPositionRequest{Group: "g", NextId: 9}}},
+		{name: "delete", args: []string{"delete", "-g", "g"}, expected: []proto.Message{&pb.DeleteGroupRequest{Group: "g"}}},
 		{name: "bad id", args: []string{"ack", "-g", "g", "-i", "1,x"}, expectedErr: `invalid --ids "x"`},
 		{name: "no ids", args: []string{"nack", "-g", "g"}, expectedErr: "ids"},
 		{name: "no group", args: []string{"delete"}, expectedErr: "group"},

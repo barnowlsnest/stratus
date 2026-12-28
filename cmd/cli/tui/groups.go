@@ -27,8 +27,11 @@ const (
 
 // groupList is the consumer groups of the topic, refreshed every infoInterval.
 type groupList struct {
-	infos    []stratusv1.GroupInfo
-	err      error
+	infos []stratusv1.GroupInfo
+	err   error
+	// name is the selected group. It is kept while a failed refresh leaves the
+	// list empty.
+	name     string
 	selected int
 	loaded   bool
 }
@@ -222,9 +225,13 @@ func (m *Model) ack(records []stratusv1.OutputRecord) tea.Cmd {
 
 func (m *Model) nack(name string, records []stratusv1.OutputRecord, delay time.Duration) tea.Cmd {
 	read, ids := m.reading, recordIDs(records)
-	if read != nil {
-		read.drop(ids)
+	// Another member may hold them by now, and a nack would take them from it.
+	if read == nil || read.ended {
+		m.status = status{text: describe(ids) + " not nacked: the read ended", level: statusFail}
+
+		return nil
 	}
+	read.drop(ids)
 
 	return m.writeGroup(
 		&groupWriteMsg{done: "nacked " + describe(ids), failed: "nack of " + describe(ids), read: read, records: records},
@@ -427,6 +434,10 @@ func (m *Model) openGroupForm(kind commandKind, group string, records []stratusv
 		m.form.title += " ▏ " + describe(recordIDs(records))
 	}
 	m.status = status{text: awaitingInput, level: statusIdle}
+	if group != "" {
+		// The title cuts a long name.
+		m.status.text += " for " + groupName(group)
+	}
 }
 
 func (m *Model) moveInGroups(step int) {
@@ -436,7 +447,9 @@ func (m *Model) moveInGroups(step int) {
 		return
 	}
 
-	m.groups.selected = moved(m.groups.selected, step, len(m.groups.infos))
+	if count := len(m.groups.infos); count > 0 {
+		m.groups.choose(moved(m.groups.selected, step, count))
+	}
 }
 
 func (m *Model) wheelGroups(msg tea.MouseWheelMsg) {
@@ -462,9 +475,14 @@ func (m *Model) groupKeys() [][2]string {
 		}
 	}
 
+	enter := "read"
+	if m.zone == zoneMenu {
+		enter = helpRun
+	}
+
 	return [][2]string{
 		{helpArrows, helpSelect},
-		{keyEnter, "read"},
+		{keyEnter, enter},
 		{keyNewGroup, "new"},
 		{keyMoveGroup, "move"},
 		{keyDeleteGroup, "delete group"},
@@ -476,17 +494,19 @@ func (m *Model) groupKeys() [][2]string {
 
 // refresh replaces the groups and keeps the same one selected.
 func (l *groupList) refresh(msg groupsMsg) {
-	var name string
-	if l.selected < len(l.infos) {
-		name = l.infos[l.selected].Name
-	}
-
 	l.infos, l.err, l.loaded = msg.infos, msg.err, true
-	at := slices.IndexFunc(l.infos, func(info stratusv1.GroupInfo) bool { return info.Name == name })
+	at := slices.IndexFunc(l.infos, func(info stratusv1.GroupInfo) bool { return info.Name == l.name })
 	if at < 0 {
 		at = max(0, min(l.selected, len(l.infos)-1))
 	}
+	l.choose(at)
+}
+
+func (l *groupList) choose(at int) {
 	l.selected = at
+	if at < len(l.infos) {
+		l.name = l.infos[at].Name
+	}
 }
 
 func (l *groupList) title(topic string) string {
@@ -512,7 +532,9 @@ func (l *groupList) rows(s *styles) []string {
 	rows := make([]string, 0, len(l.infos))
 	for i := range l.infos {
 		info := &l.infos[i]
-		rows = append(rows, s.value.Render(fit(sanitize([]byte(info.Name)), nameWidth))+
+		// A longer name is shown whole: two may differ only at their ends.
+		name := sanitize([]byte(info.Name))
+		rows = append(rows, s.value.Render(fit(name, max(nameWidth, lipgloss.Width(name))))+
 			s.label.Render(fmt.Sprintf(" at #%d ▏ lag %s ▏ held %d ▏ members %d", info.Position, humanCount(info.Lag), info.Held, info.Members))+
 			s.dim.Render(rareCounts(info)))
 	}

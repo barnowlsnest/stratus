@@ -15,6 +15,7 @@ const (
 	helpFocus  = "focus"
 	helpQuit   = "quit"
 	helpSelect = "select"
+	helpRun    = "run"
 	helpLive   = "live stream"
 )
 
@@ -166,7 +167,7 @@ func (m *Model) sidePanel() string {
 	body := m.menuBody(inner, menuOuter-3)
 	if m.form != nil {
 		title, focused = "COMMANDS ▏ INPUT", true
-		body = m.form.view(&m.styles, inner-2)
+		body = m.form.view(&m.styles, inner-2, menuOuter-3)
 	}
 
 	return lipgloss.JoinVertical(lipgloss.Left, info, m.styles.panelBox(title, outer, menuOuter, focused, body))
@@ -264,7 +265,7 @@ func (m *Model) helpBar() string {
 	keys := [][2]string{
 		{keyTab, helpFocus},
 		{helpArrows, helpSelect},
-		{keyEnter, "run"},
+		{keyEnter, helpRun},
 		{"a/d/r", "append/delete/reconcile"},
 		{keyFind, "find"},
 		{keyTopic, "topic"},

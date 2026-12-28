@@ -153,20 +153,92 @@ func (s *SeedSuite) TestGroupReadEnds() {
 
 // A record whose ack or nack fails is shown as held again, once.
 func (s *SeedSuite) TestFailedAckPutsBack() {
-	for _, redelivered := range []bool{false, true} {
-		m := s.groupModel(1)
-		step(m, s.join(m, "1", "1h"))
-		read, record := m.reading, m.reading.held[0]
+	for _, tc := range []struct {
+		name        string
+		send        func(m *Model) tea.Cmd
+		redelivered bool
+		expected    string
+	}{
+		{name: "ack", send: func(m *Model) tea.Cmd { return press(m, keyAck) }, expected: "ack of #1 failed: disk"},
+		{name: "ack, came again meanwhile", send: func(m *Model) tea.Cmd { return press(m, keyAckAll) }, redelivered: true,
+			expected: "ack of #1 failed: disk"},
+		{name: "nack", send: func(m *Model) tea.Cmd { return submitForm(m, keyNack, "") }, expected: "nack of #1 failed: disk"},
+	} {
+		s.Run(tc.name, func() {
+			svc := newTopicServer(map[string][]string{"": {"a"}})
+			svc.failWrites = true
+			m := s.topicModel(svc)
+			press(m, keyGroups)
+			step(m, s.join(m, "1", "1h"))
+			record := m.reading.held[0]
 
-		press(m, keyAck)
-		s.Empty(read.held)
-		if redelivered {
-			read.hold(record)
-		}
-		m.Update(&groupWriteMsg{failed: "ack of #1", err: errors.New("disk"), read: read, records: []stratusv1.OutputRecord{record}})
-		s.Equal([]uint64{1}, s.heldIDs(m))
-		s.Equal(status{text: "ack of #1 failed: disk", level: statusFail}, m.status)
+			sent := tc.send(m)
+			s.Empty(m.reading.held)
+			if tc.redelivered {
+				m.reading.hold(record)
+			}
+			step(m, sent)
+			s.Equal([]uint64{1}, s.heldIDs(m))
+			s.Equal(status{text: tc.expected, level: statusFail}, m.status)
+		})
 	}
+}
+
+// Once the read has ended its records may be another member's, so a nack form
+// still open sends nothing.
+func (s *SeedSuite) TestNackAfterReadEnded() {
+	svc := newTopicServer(map[string][]string{"": {"a"}})
+	m := s.topicModel(svc)
+	press(m, keyGroups)
+	step(m, s.join(m, "1", "1h"))
+	press(m, keyNack)
+	m.Update(groupRecordMsg{read: m.reading, ended: true, err: errors.New("ack timeout passed")})
+
+	s.Nil(press(m, keyEnter))
+	s.Equal(status{text: "#1 not nacked: the read ended", level: statusFail}, m.status)
+}
+
+// Whatever the terminal's height, the field being typed in is on the screen.
+func (s *SeedSuite) TestFormShowsFocusedField() {
+	for _, height := range []int{14, 24, 28, 32} {
+		m := NewModel(s.T().Context(), nil, &options.Options{})
+		m.Update(tea.WindowSizeMsg{Width: 100, Height: height})
+		press(m, keyGroups)
+		press(m, keyNewGroup)
+		for _, typed := range []string{"name", "11", "22", "33s"} {
+			m.form.fields[m.form.focused].input.SetValue(typed)
+			s.Contains(plain(m), "▓ "+typed, "%d rows", height)
+			s.Contains(plain(m), "▶ "+m.form.fields[m.form.focused].label)
+			s.Equal(height, lipgloss.Height(m.View().Content))
+			press(m, keyTab)
+		}
+	}
+}
+
+// Names that differ only at their ends can be told apart, in the list and when
+// one is about to be deleted.
+func (s *SeedSuite) TestLongGroupNames() {
+	m := NewModel(s.T().Context(), nil, &options.Options{})
+	m.Update(tea.WindowSizeMsg{Width: 100, Height: 24})
+	press(m, keyGroups)
+	names := []string{"notifications-service-email", "notifications-service-sms"}
+	m.Update(groupsMsg{infos: []stratusv1.GroupInfo{{Name: names[0]}, {Name: names[1]}}})
+	for _, name := range names {
+		s.Contains(plain(m), name)
+	}
+
+	press(m, keyDown, keyDeleteGroup)
+	s.Contains(m.status.text, names[1])
+}
+
+// The help bar names what enter does where the focus is.
+func (s *SeedSuite) TestGroupHelp() {
+	m := NewModel(s.T().Context(), nil, &options.Options{})
+	m.Update(tea.WindowSizeMsg{Width: 140, Height: 30})
+	press(m, keyGroups)
+	s.Contains(plain(m), "enter read")
+	press(m, "d", keyEscape)
+	s.Contains(plain(m), "enter run")
 }
 
 // A form acts on the group that was selected when it opened, though the list
@@ -192,6 +264,9 @@ func (s *SeedSuite) TestGroupFormKeepsGroup() {
 	list("0", "a", "b", "c")
 	s.Equal("b", m.form.group)
 	s.Equal(2, m.groups.selected, "the same group stays selected")
+	m.Update(groupsMsg{err: errors.New("timeout")})
+	list("a", "b", "c")
+	s.Equal(1, m.groups.selected, "also after a failed refresh")
 	list("0")
 	s.Equal("b", m.form.group)
 	s.Zero(m.groups.selected)

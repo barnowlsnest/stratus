@@ -80,8 +80,10 @@ connection is plaintext. `SIGINT` and `SIGTERM` cancel the in-flight call and sh
 | `addfile`   | `af`                 | append a batch read from a JSON, YAML or CSV file |
 | `delete`    | `d`, `del`           | delete the records before an id                   |
 | `reconcile` | `re`, `rec`          | rebuild the in-memory cache from the WAL          |
+| `topics`    | —                    | list the topics                                   |
+| `group`     | —                    | read through a consumer group and manage groups   |
 
-Every command takes `--topic` (`-t`), the topic to use; without it, the server's default stream. The
+Every command but `topics` takes `--topic` (`-t`), the topic to use; without it, the server's default stream. The
 first `add` or `addfile` to a topic creates it, and the other commands fail with `NOT_FOUND` on one
 that does not exist. The TUI starts on the default stream; `t` switches to
 another topic.
@@ -239,6 +241,49 @@ stratuscli reconcile
 {"level":"INFO","message":"im-memory cache reconciled","start":1,"end":5}
 ```
 
+### topics
+
+Prints one line per topic, sorted; the default stream has an empty name.
+
+```sh
+stratuscli topics
+{"level":"INFO","message":"topic","name":""}
+{"level":"INFO","message":"topic","name":"orders"}
+```
+
+### group
+
+Works with the server's [consumer groups](../../README.md#consumer-groups). Every subcommand but `list`
+needs `--group` (`-g`).
+
+| Subcommand | Purpose                                                          |
+|------------|------------------------------------------------------------------|
+| `read`     | join the group and print the records it gets, until interrupted  |
+| `ack`      | mark records as processed                                        |
+| `nack`     | give records back, to be delivered again                         |
+| `list`     | print the position, lag and members of the topic's groups        |
+| `set`      | choose the next record the group gets; it must have no members   |
+| `delete`   | delete the group; it must have no members                        |
+
+| Flag            | Short | Subcommand    | Default | Meaning                                                       |
+|-----------------|-------|---------------|---------|---------------------------------------------------------------|
+| `--max-unacked` | `-m`  | `read`        | —       | most records to hold at once (required)                       |
+| `--ack-timeout` |       | `read`        | —       | how long to hold a record before the read ends (required)     |
+| `--start-id`    | `-s`  | `read`        | `0`     | first record a new group gets; `0` is the first in the topic  |
+| `--ack`         |       | `read`        | `false` | acknowledge each record once it is printed                    |
+| `--ids`         | `-i`  | `ack`, `nack` | —       | record ids, separated by commas (required)                    |
+| `--delay`       |       | `nack`        | `0s`    | how long to wait before they are delivered again, at most 24h |
+| `--next-id`     | `-n`  | `set`         | —       | id of the next record the group gets (required)               |
+
+```sh
+stratuscli group read -g workers -m 32 --ack-timeout 30s --ack
+{"level":"INFO","message":"record","id":1,"data":"hello"}
+```
+
+Without `--ack`, acknowledge what was printed from another terminal before `--ack-timeout` passes:
+`stratuscli group ack -g workers -i 1,2`. Otherwise the read ends with `ABORTED` and the records go back to
+the group. `read` exits non-zero however it ends, `ctrl+c` included.
+
 ## TUI mode
 
 ```sh
@@ -263,9 +308,10 @@ stratuscli --tui --host 127.0.0.1 --port 8000
 │                                               ││  RECONCILE          [r]│
 │                                               ││  FIND               [/]│
 │                                               ││  TOPIC              [t]│
+│                                               ││  GROUPS             [g]│
 └───────────────────────────────────────────────┘└────────────────────────┘
 ◆ appended #6 (0 duplicate)                          buf 7/5000 · 23:04:07
-tab focus · ↑↓ select · enter run · / find · t topic · f follow · c clear · q quit
+tab focus · ↑↓ select · enter run · / find · t topic · g groups · f follow · c clear · q quit
 ```
 
 **Stream viewer** — seeds with the last 200 records, then tails live: new records appear as any
@@ -284,11 +330,19 @@ live stream keeps filling behind them. `n` loads the next page below; the panel 
 rows. `esc` returns to the live stream. If a page fails with `OUT_OF_RANGE` because its records were
 deleted, search again.
 
-**Topic** — `t` asks for a topic name; an empty one is the default stream. The viewer, info panel and
+**Topic** — `t` lists the topics in the viewer's place: choose one with `↑` `↓`, or type a name; an empty one
+is the default stream. The viewer, info panel and
 every command then act on that topic, and the titles show its name. The old topic's live tail stops
-and the viewer starts afresh with the new one's history. The server cannot list its topics, so the name
-has to be typed. A topic that does not exist is reported as such; `APPEND` creates it, so check the name
+and the viewer starts afresh with the new one's history. A topic that does not exist is reported as such; `APPEND` creates it, so check the name
 first. The result of a write still running at the switch is shown with its topic's name.
+
+**Groups** — `g` lists the topic's [consumer groups](../../README.md#consumer-groups) in the viewer's place,
+refreshed every second. `enter` reads the selected one and `n` starts a new one; both ask for the most
+records to hold and the ack timeout. The records this console holds are then listed: `y` acknowledges the
+selected one, `Y` all of them, and `u` gives the selected one back, after a delay if you enter one. A
+record leaves the list when its call is sent and comes back if the call fails. `esc`, a search or another
+topic leaves the group, and what was not acknowledged goes back to it. If the ack timeout passes, the read
+ends and the panel says so.
 
 **Commands** — `APPEND`, `DELETE` and `FIND` open a small form in the panel; `RECONCILE` runs straight
 away. Outcomes and errors land in the status bar, with the gRPC boilerplate stripped. A successful
@@ -303,11 +357,14 @@ what the stream still holds.
 | `a` `d` `r`        | append / delete / reconcile without touching the menu |
 | `/`                | find records by write time                            |
 | `t`                | switch to another topic                               |
-| `n`                | next page (results open)                              |
+| `g`                | list the consumer groups                              |
+| `n`                | next page (results open), new group (groups open)     |
+| `enter` `m` `x`    | read / move / delete the selected group (groups open) |
+| `y` `Y` `u`        | ack / ack all / nack (reading a group)                |
 | `f`                | toggle follow; scrolling or the wheel pauses it       |
 | `G` `end`          | jump back to the newest record and resume following   |
 | `c`                | clear the viewer scrollback                           |
-| `q` `esc` `ctrl+c` | quit; with results open, `esc` closes them instead    |
+| `q` `esc` `ctrl+c` | quit; with results or groups open, `esc` goes back    |
 
 In a form: `tab` / `shift+tab` move between fields, `enter` submits, `esc` aborts. Numeric fields
 are validated before the call is made.

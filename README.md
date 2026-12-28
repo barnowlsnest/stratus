@@ -70,6 +70,8 @@ it anywhere else.
 - **Stream range** — the inclusive `[start, end]` window of IDs that can be read: from the WAL's
   first ID to the last ID the cache has received. `Delete` moves `start` forward; `Add` moves `end`
   forward.
+- **Consumer group** — an optional way to read a topic: the server remembers what the group has
+  processed and shares the records among its consumers. See [Consumer groups](#consumer-groups).
 
 ## How it works
 
@@ -243,6 +245,13 @@ The service is `stratus.v1.StreamService`, defined in [`proto/stratus/v1/stratus
 | `Delete`         | unary         | Drop records before `end_id`; the record at `end_id` stays.     |
 | `ReconcileCache` | unary         | Rebuild the in-memory cache from the WAL.                       |
 | `GetStreamInfo`  | unary         | Report the current range, record counts and `ReadRange` limit.  |
+| `ListTopics`     | unary         | List the names of all topics.                                   |
+| `ReadGroup`      | server stream | Join a consumer group and receive its records.                  |
+| `AckGroup`       | unary         | Mark records of a group as processed.                           |
+| `NackGroup`      | unary         | Give records back to a group, to be delivered again.            |
+| `ListGroups`     | unary         | Report the position, lag and members of a topic's groups.       |
+| `SetGroupPosition` | unary       | Choose the next record a group gets.                            |
+| `DeleteGroup`    | unary         | Delete a group.                                                 |
 
 ### Topics
 
@@ -267,7 +276,8 @@ send, is the default stream in `wal_dir`.
   goroutines.
 
 In the Go client pass `stratusv1.WithTopic("orders")` to any call; in the CLI, `--topic orders`; in
-the TUI, press `t` and type the name.
+the TUI, press `t` and choose or type the name. `ListTopics` returns all names, sorted, with the
+default stream as an empty one.
 
 #### Topics on other disks
 
@@ -390,16 +400,103 @@ in one pass. The startup preload works the same way.
 Returns the stream `range`, `cached_records` (records currently in the cache), `fs_records`
 (records in the WAL) and `max_range_records` (the most records one `ReadRange` returns).
 
+### Consumer groups
+
+A consumer group is a name under which one or more consumers read a topic together. The server gives
+each record to one of them and keeps on disk what they have acknowledged, so the group continues where
+it was after a consumer or the server restarts. Groups are optional: every other RPC works as before,
+and a topic can be read both ways at once.
+
+| You want to                                                  | Use                                   |
+|--------------------------------------------------------------|---------------------------------------|
+| show every record to every reader, or keep the position yourself | `ReadOffset`                      |
+| read a known range or time                                   | `ReadRange`, `FindByTime`             |
+| have the server remember what was processed                  | a group with one consumer             |
+| share the work among several consumers                       | a group with several consumers        |
+| have several services each process every record              | one group per service                 |
+
+**Reading.** `ReadGroup` joins the group for as long as the call is open, and creates the group if
+there is none. `start_id` is where a new group starts, `0` being the first record; it is ignored for an
+existing group. `max_unacked` is the most records this consumer holds at once, and `ack_timeout` how
+long it may hold one; both are required. After processing a record, send its ID with `AckGroup`, which
+returns once that is stored. Acknowledging a record again changes nothing, so a failed call can be
+repeated.
+
+**How records are shared.** A record goes to whichever consumer has room, the lowest ID first. Records
+are not assigned to consumers in advance, so a slow consumer does not hold up the others, and consumers
+can join and leave at any time. All that a group's consumers hold counts towards `max_group_unacked`
+(default 512): one consumer that asks for 512 can take all of it and leave nothing for the others, so
+give each a share.
+
+**Delivered again.** A record goes back to the group and to the next consumer with room when:
+
+- the stream of the consumer that holds it ends;
+- the consumer holds it longer than `ack_timeout`. Its stream then ends with `ABORTED`, and everything it
+  holds goes back;
+- the consumer sends `NackGroup`, with an optional `delay` of up to 24h. The delay is not stored: after a
+  restart the record is delivered at once.
+
+**Duplicates.** Delivery is at least once. A consumer may process a record and fail before its
+acknowledgement is stored, and the record then comes again, so processing one twice must do no harm.
+There is no limit on how often a record is delivered: one that always fails comes back until it is
+acknowledged. Copy it elsewhere and acknowledge it to get past it.
+
+**Order.**
+
+| Group                          | Order                                                                  |
+|--------------------------------|------------------------------------------------------------------------|
+| one consumer, `max_unacked` 1  | by ID, unless a record is given back with a delay                      |
+| one consumer, `max_unacked` over 1 | by ID, but a record delivered again comes after later ones         |
+| several consumers              | none: they process records at the same time                            |
+
+To share the work and still keep the order of records with the same key, use several topics: choose the
+topic by a hash of the key when adding, and read each with a group of one consumer.
+
+**Records removed by `Delete`.** A group never holds back a `Delete`. If records it had not acknowledged
+are removed, it continues with the first one left, the server logs a warning, and `ListGroups` counts them
+in `removed_records`. While a `Delete` runs, a consumer whose records it is removing waits for it, up to
+its `ack_timeout`.
+
+**Managing groups.** `ListGroups` returns, for each group of a topic:
+
+| Field             | Meaning                                                                             |
+|-------------------|-------------------------------------------------------------------------------------|
+| `position`        | the last ID the group is done with, all before it included                          |
+| `lag`             | records after `position` not acknowledged, those held included                      |
+| `held`, `delayed` | records with consumers, and records waiting out the delay of a nack                 |
+| `acked_ahead`     | acknowledged records after `position`, which waits for an earlier one               |
+| `members`         | consumers connected now                                                             |
+| `removed_records` | records removed before the group acknowledged them                                  |
+
+`SetGroupPosition` sets the next record the group gets, back to read records again or forward to skip
+some; `DeleteGroup` deletes it. Both are refused with `FAILED_PRECONDITION` while the group has consumers.
+
+**Limits and storage.**
+
+- A group belongs to one topic; the same name on two topics is two groups. No group RPC creates a topic.
+- A name is 1 to 127 bytes. `max_groups` (default 16) caps the groups of each topic; `0` turns groups off.
+- At `max_group_unacked`, only the record right after `position` is still delivered, so a group whose
+  oldest record is stuck waits for that one.
+- Each group is one file, `groups/<hex of its name>` in the topic's directory, replaced and fsynced for
+  every acknowledgement; those that arrive together share a write. Acknowledge several records in one
+  call for speed.
+- Startup fails, naming the file, if one of them is damaged, does not belong there, or is past the end of
+  its topic, and if there are more than `max_groups`.
+- When the server shuts down, `ReadGroup` ends with `UNAVAILABLE`. Acknowledgements in progress finish,
+  new ones are refused, and what was not acknowledged is delivered again after the restart.
+
 ### Status codes
 
 | Code                             | Cause                                                                        |
 |----------------------------------|------------------------------------------------------------------------------|
-| `NOT_FOUND`                      | a topic that does not exist, on any RPC but `Add`                            |
-| `INVALID_ARGUMENT`               | topic name over 127 bytes, empty batch, empty record or dedup key, a record over `wal_max_record_size`, `max_records` of 0, timeout over 24h, `ReadRange` with a `0` start or end ID or more than `max_range_records` records, `FindByTime` without a valid `start`, with an `end` before it, or with a token of another request |
-| `OUT_OF_RANGE`                   | requested range lies outside the stream window, or the next `FindByTime` page starts at a deleted record |
+| `NOT_FOUND`                      | a topic that does not exist, on any RPC but `Add`, or a group that does not exist |
+| `INVALID_ARGUMENT`               | topic name over 127 bytes, empty batch, empty record or dedup key, a record over `wal_max_record_size`, `max_records` of 0, timeout over 24h, `ReadRange` with a `0` start or end ID or more than `max_range_records` records, `FindByTime` without a valid `start`, with an `end` before it, or with a token of another request, a group name that is empty or over 127 bytes, `ReadGroup` without `max_unacked` or `ack_timeout`, `AckGroup` or `NackGroup` without IDs, a `delay` below 0 or over 24h |
+| `OUT_OF_RANGE`                   | requested range lies outside the stream window, or the next `FindByTime` page starts at a deleted record, or an ID, `start_id` or `next_id` of a group RPC is outside the topic |
+| `FAILED_PRECONDITION`            | `SetGroupPosition` or `DeleteGroup` on a group with members                  |
+| `ABORTED`                        | a member of a group held a record longer than its `ack_timeout`              |
 | `ALREADY_EXISTS`                 | every record in the batch was a duplicate                                    |
-| `RESOURCE_EXHAUSTED`             | an `Add` that would create a topic past `max_topics`, a request over `grpc_max_recv_msg_size` (default 4 MiB), e.g. an `Add` of a 4 MiB record, or a response over the client's receive limit, e.g. a large `ReadRange` to a default client |
-| `UNAVAILABLE`                    | the server is shutting down (open tails end with it), its live feed of new records failed, or its WAL is broken and refuses writes (`Add`, `Delete`) until the restart; retry later or on another server |
+| `RESOURCE_EXHAUSTED`             | an `Add` that would create a topic past `max_topics`, a `ReadGroup` that would create a group past `max_groups`, an acknowledgement of records nobody holds that would take the group past `max_group_unacked`, a request over `grpc_max_recv_msg_size` (default 4 MiB), e.g. an `Add` of a 4 MiB record, or a response over the client's receive limit, e.g. a large `ReadRange` to a default client |
+| `UNAVAILABLE`                    | the server is shutting down (open tails and group reads end with it), its live feed of new records failed, or its WAL is broken and refuses writes (`Add`, `Delete`) until the restart; retry later or on another server |
 | `DEADLINE_EXCEEDED` / `CANCELED` | context expired or cancelled                                                 |
 | `INTERNAL`                       | anything else (WAL failures, a panic); the message is always `internal error`, and the cause is in the server log |
 
@@ -486,6 +583,32 @@ if err := tail.Err(); err != nil {
 }
 ```
 
+Reading through a [consumer group](#consumer-groups):
+
+```go
+ctx, cancel := context.WithCancel(ctx)
+defer cancel() // leaves the group
+
+// Join "workers" from the first record, hold up to 32 records, 30s each.
+tail, err := c.ReadGroup(ctx, "workers", 0, 32, 30*time.Second, stratusv1.WithTopic("orders"))
+if err != nil {
+    return err
+}
+for r := range tail.Records() {
+    ids := []uint64{r.ID}
+    if process(r) == nil {
+        err = c.AckGroup(ctx, "workers", ids, stratusv1.WithTopic("orders"))
+    } else {
+        // Again in a minute, perhaps for another consumer.
+        err = c.NackGroup(ctx, "workers", ids, time.Minute, stratusv1.WithTopic("orders"))
+    }
+    if err != nil {
+        return err
+    }
+}
+return tail.Err() // ABORTED after an ack timeout, UNAVAILABLE on shutdown: join again
+```
+
 `Dial` gives the client ownership of the connection (`Close` shuts it down); `New` wraps a
 connection you keep owning (`Close` is then a no-op). Against a loopback server without TLS, use
 `stratusv1.WithInsecure()` instead of `WithTLS`.
@@ -522,6 +645,8 @@ Settings come from flags or environment variables of the same name (uppercased).
 | `wal_max_record_size`     | `8MB`       | largest single record the WAL accepts, `INVALID_ARGUMENT` above it; `grpc_max_recv_msg_size` applies first, so at its default `Add` rejects a 4 MiB record with `RESOURCE_EXHAUSTED` |
 | `max_batch_read_size`     | `1024`      | most records in one `ReadOffset` message                                                                                     |
 | `max_topics`              | `64`        | most topics besides the default one; `0` turns named topics off, a negative value fails startup                              |
+| `max_groups`              | `16`        | most consumer groups of each topic; `0` turns them off, a negative value fails startup                                       |
+| `max_group_unacked`       | `512`       | most records of one group that are held, delayed or acknowledged ahead of its position, together; below `1` fails startup    |
 | `max_range_records`       | `128`       | most records one `ReadRange` or one `FindByTime` page returns; a longer `ReadRange` is `INVALID_ARGUMENT`; `0` or below keeps the default                   |
 | `max_read_bytes`          | `32000`     | most encoded bytes in one `ReadOffset` message or `FindByTime` page; see [Tail message size](#tail-message-size)                                  |
 | `max_concurrent_streams`  | `4096`      | most simultaneous gRPC streams per connection (e.g. `ReadOffset` tails); `0` or below keeps the default                      |
@@ -672,12 +797,13 @@ GitHub, or `docker login ghcr.io` with a PAT that has `read:packages` before pul
 
 `stratuscli` (in [`cmd/cli`](cmd/cli)) speaks to a running server: one command per RPC, plus a
 full-screen TUI console (`--tui`) with a live stream viewer, live stream info and an
-append/delete/reconcile menu. See [`cmd/cli/README.md`](cmd/cli/README.md).
+append/delete/reconcile menu, a topic list and the topic's consumer groups. See [`cmd/cli/README.md`](cmd/cli/README.md).
 
 ```sh
 stratuscli info
 stratuscli add -k 1 -d hello
 stratuscli offset -s 1 -m 100 --read-timeout 30s
+stratuscli group read -g workers -m 32 --ack-timeout 30s --ack
 stratuscli --tui
 ```
 
@@ -691,6 +817,7 @@ stratuscli --tui
 | `cmd/cli/`           | `stratuscli` — one command per RPC, plus the TUI                 |
 | `internal/stream/`   | the cache of newest records over the WAL, and the live-tail fan-out |
 | `internal/storage/`  | WAL access, range validation, dedup on write                     |
+| `internal/groups/`   | consumer groups of a topic and their files                       |
 | `internal/recovery/` | turns a recovered panic into an error, and returns its stack     |
 | `pkg/stratusv1/`     | the public Go client and its DTOs                                |
 

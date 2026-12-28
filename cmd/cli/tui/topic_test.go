@@ -27,6 +27,8 @@ type topicServer struct {
 	mu     sync.Mutex
 	topics map[string][]string
 	calls  []string
+	// failWrites makes AckGroup and NackGroup fail.
+	failWrites bool
 	// ended gets the topic of each ReadOffset its client canceled.
 	ended chan string
 }
@@ -130,6 +132,57 @@ func (f *topicServer) ReadOffset(
 	f.ended <- req.GetTopic()
 
 	return str.Context().Err()
+}
+
+// ReadGroup sends the record 1 and holds the read open.
+func (f *topicServer) ReadGroup(
+	req *stratusv1api.ReadGroupRequest, str grpc.ServerStreamingServer[stratusv1api.ReadResponse],
+) error {
+	if _, err := f.get("group read", req.GetTopic()); err != nil {
+		return err
+	}
+	if err := str.Send(&stratusv1api.ReadResponse{Records: []*stratusv1api.OutputRecord{{Id: 1}}}); err != nil {
+		return err
+	}
+	<-str.Context().Done()
+
+	return str.Context().Err()
+}
+
+// groupWrite notes the call and fails it when failWrites is set.
+func (f *topicServer) groupWrite(method, topic string) error {
+	_, err := f.get(method, topic)
+	if f.failWrites {
+		return grpcstatus.Error(codes.Internal, "disk")
+	}
+
+	return err
+}
+
+func (f *topicServer) AckGroup(_ context.Context, req *stratusv1api.AckGroupRequest) (*stratusv1api.AckGroupResponse, error) {
+	return &stratusv1api.AckGroupResponse{}, f.groupWrite("group ack", req.GetTopic())
+}
+
+func (f *topicServer) NackGroup(_ context.Context, req *stratusv1api.NackGroupRequest) (*stratusv1api.NackGroupResponse, error) {
+	return &stratusv1api.NackGroupResponse{}, f.groupWrite("group nack", req.GetTopic())
+}
+
+func (f *topicServer) ListGroups(_ context.Context, req *stratusv1api.ListGroupsRequest) (*stratusv1api.ListGroupsResponse, error) {
+	_, err := f.get("group list", req.GetTopic())
+
+	return &stratusv1api.ListGroupsResponse{Groups: []*stratusv1api.GroupInfo{{Name: workers}}}, err
+}
+
+func (f *topicServer) SetGroupPosition(
+	_ context.Context, req *stratusv1api.SetGroupPositionRequest,
+) (*stratusv1api.SetGroupPositionResponse, error) {
+	return &stratusv1api.SetGroupPositionResponse{}, f.groupWrite("group set", req.GetTopic())
+}
+
+func (f *topicServer) DeleteGroup(
+	_ context.Context, req *stratusv1api.DeleteGroupRequest,
+) (*stratusv1api.DeleteGroupResponse, error) {
+	return &stratusv1api.DeleteGroupResponse{}, f.groupWrite("group delete", req.GetTopic())
 }
 
 // step runs cmd, hands its message to m, and returns the command that follows.
@@ -254,6 +307,26 @@ func (s *SeedSuite) TestCallsUseTopic() {
 			} {
 				step(m, tc.cmd)
 				s.Equal(statusOK, m.status.level, m.status.text)
+				s.Equal([]string{tc.expected + " " + topic}, svc.takeCalls())
+			}
+
+			// Each is a function, as a key acts on what the one before it left.
+			for _, tc := range []struct {
+				run      func() tea.Cmd
+				expected string
+			}{
+				{run: func() tea.Cmd { return press(m, keyGroups) }, expected: "group list"},
+				{run: func() tea.Cmd { return submitForm(m, keyMoveGroup, "1") }, expected: "group set"},
+				{run: func() tea.Cmd { return submitForm(m, keyDeleteGroup, answerYes) }, expected: "group delete"},
+				{run: func() tea.Cmd { return step(m, submitForm(m, keyEnter, "1", "1h")) }, expected: "group read"},
+				{run: func() tea.Cmd { return press(m, keyAck) }, expected: "group ack"},
+				{run: func() tea.Cmd {
+					m.reading.hold(stratusv1.OutputRecord{ID: 1})
+					return submitForm(m, keyNack, "")
+				}, expected: "group nack"},
+			} {
+				step(m, tc.run())
+				s.NotEqual(statusFail, m.status.level, m.status.text)
 				s.Equal([]string{tc.expected + " " + topic}, svc.takeCalls())
 			}
 

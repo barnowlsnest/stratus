@@ -225,7 +225,9 @@ func (f *form) values() (values []string, err error) {
 	return values, nil
 }
 
-func (f *form) view(s *styles, width int) string {
+// view shows the form in height rows, those around the focused field when not
+// all fit.
+func (f *form) view(s *styles, width, height int) string {
 	rows := make([]string, 0, len(f.fields)*3+2)
 	rows = append(rows, s.formLabel.Render("┤ "+f.title+" ├"), "")
 
@@ -243,6 +245,16 @@ func (f *form) view(s *styles, width int) string {
 	}
 
 	rows = append(rows, s.formHint.Render(fit("enter run · tab field · esc abort", width)))
+
+	if len(rows) > height {
+		// A field takes three rows, below the title and an empty one.
+		first := 2 + 3*f.focused
+		if height > 2 {
+			first--
+		}
+		first = max(0, min(first, len(rows)-height))
+		rows = rows[first:min(len(rows), first+height)]
+	}
 
 	return lipgloss.JoinVertical(lipgloss.Left, rows...)
 }
