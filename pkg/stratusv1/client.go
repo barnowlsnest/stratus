@@ -39,8 +39,8 @@ const (
 	streamWindowSize = 1 << 20
 	connWindowSize   = 8 << 20
 
-	// maxReadOffsetBuffer is the most records ReadOffset buffers for its caller.
-	maxReadOffsetBuffer = 1024
+	// maxTailBuffer is the most records a Tail buffers for its caller.
+	maxTailBuffer = 1024
 )
 
 // Dial creates a client connected to the target. The returned client owns the
@@ -209,7 +209,7 @@ func (c *Client) FindByTime(ctx context.Context, start, end time.Time, token str
 	}, nil
 }
 
-// Tail is an open ReadOffset read. Records delivers its records; once that
+// Tail is an open ReadOffset or ReadGroup read. Records delivers its records; once that
 // channel is closed, Err reports why the read ended.
 type Tail struct {
 	records <-chan OutputRecord
@@ -243,10 +243,16 @@ func (c *Client) ReadOffset(
 		return nil, err
 	}
 
+	return newTail(resp, maxRecords), nil
+}
+
+// newTail reads resp into a Tail that buffers up to maxRecords records, at most
+// maxTailBuffer.
+func newTail(resp grpc.ServerStreamingClient[pb.ReadResponse], maxRecords uint64) *Tail {
 	// Sizing the buffer by maxRecords allocated it all before the first record
 	// arrived: 32 B per record, so 3.2 GB for 100M, and a panic for larger
 	// values. When the caller falls behind, gRPC flow control slows the server.
-	out := make(chan OutputRecord, min(maxRecords, maxReadOffsetBuffer))
+	out := make(chan OutputRecord, min(maxRecords, maxTailBuffer))
 	tail := &Tail{records: out}
 	go func() {
 		// err is set before out is closed, so a caller that has seen Records
@@ -255,7 +261,7 @@ func (c *Client) ReadOffset(
 		tail.err = receiveTail(resp, out)
 	}()
 
-	return tail, nil
+	return tail
 }
 
 // receiveTail sends the records of resp to out until the read ends, and

@@ -64,9 +64,10 @@ type (
 	// Info describes a group.
 	Info struct {
 		Name string
-		// Position is the last ID up to which every record is acked or removed.
+		// Position is the last ID the group is done with: every record up to it is
+		// acked, removed, or before where the group was started or moved to.
 		Position uint64
-		// Lag is how many records in the topic are not acked, held ones included.
+		// Lag is how many records after Position are not acked, held ones included.
 		Lag uint64
 		// Held is how many records the members hold.
 		Held uint64

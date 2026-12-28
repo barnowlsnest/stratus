@@ -1477,9 +1477,10 @@ func (x *ListGroupsResponse) GetGroups() []*GroupInfo {
 type GroupInfo struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Name  string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
-	// position is the last ID up to which every record is acked or removed.
+	// position is the last ID the group is done with: every record up to it is
+	// acked, removed, or before where the group was started or moved to.
 	Position uint64 `protobuf:"varint,2,opt,name=position,proto3" json:"position,omitempty"`
-	// lag is how many records in the topic are not acked, held ones included.
+	// lag is how many records after position are not acked, held ones included.
 	Lag uint64 `protobuf:"varint,3,opt,name=lag,proto3" json:"lag,omitempty"`
 	// held is how many records the members hold.
 	Held uint64 `protobuf:"varint,4,opt,name=held,proto3" json:"held,omitempty"`

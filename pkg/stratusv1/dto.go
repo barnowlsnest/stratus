@@ -80,6 +80,26 @@ type DeleteResult struct {
 	StreamRecords Range
 }
 
+// GroupInfo describes a consumer group.
+type GroupInfo struct {
+	Name string
+	// Position is the last ID the group is done with: every record up to it is
+	// acked, removed, or before where the group was started or moved to.
+	Position uint64
+	// Lag is the number of records after Position not acked, held ones included.
+	Lag uint64
+	// Held is the number of records the members hold.
+	Held uint64
+	// Delayed is the number of records waiting out the delay of a nack.
+	Delayed uint64
+	// AckedAhead is the number of records beyond Position that are acked.
+	AckedAhead uint64
+	Members    uint64
+	// RemovedRecords is the number of records removed from the topic before the
+	// group acked them.
+	RemovedRecords uint64
+}
+
 func toProtoInputRecords(in []InputRecord) []*pb.InputRecord {
 	out := make([]*pb.InputRecord, 0, len(in))
 	for _, r := range in {
@@ -111,6 +131,24 @@ func fromProtoTimedRecords(in []*pb.TimedRecord) []TimedRecord {
 			ID:        r.GetId(),
 			WrittenAt: r.GetWrittenAt().AsTime(),
 			RawData:   r.GetRawData(),
+		})
+	}
+
+	return out
+}
+
+func fromProtoGroups(in []*pb.GroupInfo) []GroupInfo {
+	out := make([]GroupInfo, 0, len(in))
+	for _, g := range in {
+		out = append(out, GroupInfo{
+			Name:           g.GetName(),
+			Position:       g.GetPosition(),
+			Lag:            g.GetLag(),
+			Held:           g.GetHeld(),
+			Delayed:        g.GetDelayed(),
+			AckedAhead:     g.GetAckedAhead(),
+			Members:        g.GetMembers(),
+			RemovedRecords: g.GetRemovedRecords(),
 		})
 	}
 

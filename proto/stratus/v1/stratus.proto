@@ -206,9 +206,10 @@ message ListGroupsResponse {
 
 message GroupInfo {
   string name = 1;
-  // position is the last ID up to which every record is acked or removed.
+  // position is the last ID the group is done with: every record up to it is
+  // acked, removed, or before where the group was started or moved to.
   uint64 position = 2;
-  // lag is how many records in the topic are not acked, held ones included.
+  // lag is how many records after position are not acked, held ones included.
   uint64 lag = 3;
   // held is how many records the members hold.
   uint64 held = 4;
