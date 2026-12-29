@@ -848,3 +848,4 @@ Issues and pull requests are welcome. A few things that will save a round trip:
 ## License
 
 MIT — see [LICENSE](LICENSE).
+by Denis Shlychkou
